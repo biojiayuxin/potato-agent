@@ -52,6 +52,30 @@ def test_one_catalog_drives_labels_defaults_and_distinct_snapshots(catalog):
         assert_public(json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))))
 
 
+def test_fifth_option_can_be_selected_alongside_existing_routes(catalog):
+    options = catalog["options"]
+    options["deep-backup"] = {**options["deep"], "display_name": "Deep-backup"}
+    options["deepseek"] = {**options["deep"], "display_name": "DeepSeek"}
+    before = public_catalog(catalog)
+    catalog["backends"]["glm"] = {**catalog["backends"]["main"], "model": "glm-5.4",
+                                  "api_mode": "chat_completions"}
+    options["glm"] = {**options["deep"], "display_name": "GLM", "backend": "glm",
+                      "reasoning_effort": "max"}
+
+    after = public_catalog(catalog)
+    assert after["options"][:-1] == before["options"]
+    models = model_options_from_catalog(after)
+    assert models.new_user_default.id == "fast"
+    glm = models.get("glm")
+    assert glm.display_name == "GLM"
+    snapshot, backend = resolve_route(catalog, glm.route)
+    assert (snapshot["reasoning_effort"], backend["model"]) == ("max", "glm-5.4")
+
+    options["sixth"] = options["glm"].copy()
+    with pytest.raises(ModelCatalogError):
+        validate_catalog(catalog)
+
+
 def test_admitted_route_survives_model_settings_and_key_changes_and_restart(catalog):
     old = public_catalog(catalog)["options"][0]
     changed = deepcopy(catalog)
@@ -98,10 +122,11 @@ def test_snapshot_tampering_and_retirement_fail_closed(catalog, mutation):
 
 def test_update_one_option_does_not_change_shared_backend_or_admitted_turn(catalog):
     old = public_catalog(catalog)["options"][1]
-    updated = update_option(catalog, "fast", model="gpt-new", reasoning_effort="high")
+    updated = update_option(catalog, "fast", model="gpt-new", reasoning_effort="max")
     assert list(updated["options"]) == ["deep", "fast"]
     assert resolve_route(updated, "deep")[0]["model"] == "gpt-current"
     assert resolve_route(updated, "fast")[0]["model"] == "gpt-new"
+    assert resolve_route(updated, "fast")[0]["reasoning_effort"] == "max"
     assert resolve_route(updated, old["route"])[0]["model"] == "gpt-current"
 
 

@@ -55,8 +55,8 @@ def validate_catalog(config: dict[str, Any]) -> dict[str, Any]:
     if len(key) < 43:
         raise ModelCatalogError("Catalog signing key must have at least 256 bits of random entropy")
     backends, options = config.get("backends"), config.get("options")
-    if not isinstance(backends, dict) or not backends or not isinstance(options, dict) or not 1 <= len(options) <= 4:
-        raise ModelCatalogError("Catalog requires backends and one to four options")
+    if not isinstance(backends, dict) or not backends or not isinstance(options, dict) or not 1 <= len(options) <= 5:
+        raise ModelCatalogError("Catalog requires backends and one to five options")
     for backend_id, backend in backends.items():
         _id(backend_id)
         if not isinstance(backend, dict):
@@ -84,7 +84,7 @@ def validate_catalog(config: dict[str, Any]) -> dict[str, Any]:
         if set(option) - OPTION_FIELDS:
             raise ModelCatalogError("Unsupported catalog option fields")
         _text(option.get("display_name"), "display name", 128)
-        if option.get("reasoning_effort") not in {"none", "minimal", "low", "medium", "high", "xhigh"}:
+        if option.get("reasoning_effort") not in {"none", "minimal", "low", "medium", "high", "xhigh", "max"}:
             raise ModelCatalogError("Invalid catalog reasoning effort")
         context = option.get("context_length")
         if isinstance(context, bool) or not isinstance(context, int) or context < 64000:

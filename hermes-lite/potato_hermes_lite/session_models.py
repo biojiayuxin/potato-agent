@@ -13,13 +13,13 @@ import json
 import time
 import uuid
 
-from hermes_constants import parse_reasoning_effort
+from hermes_constants import VALID_REASONING_EFFORTS, parse_reasoning_effort
 from runtime_profile import RuntimeProfileError, validate_model_runtime
 
 
 _FIELDS = frozenset({"id", "model", "provider", "api_mode", "context_length", "reasoning_effort"})
 _IDENTITY_FIELDS = frozenset({"upstream_model", "display_name", "config_revision"})
-_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
+_EFFORTS = frozenset(("none", *VALID_REASONING_EFFORTS))
 
 
 def normalize_model_config(value: Any) -> dict[str, Any]:

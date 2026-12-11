@@ -122,10 +122,11 @@ def test_identity_write_failure_is_retried_before_snapshot_is_committed(runtime_
         db.close()
 
 
-def test_model_adapter_preserves_proxy_and_other_sessions(runtime_paths):
+@pytest.mark.parametrize("effort", ["high", "max"])
+def test_model_adapter_preserves_proxy_and_other_sessions(runtime_paths, effort):
     first, second = _Agent(), _Agent()
     first_before = copy.deepcopy(first.__dict__)
-    selected = _config()
+    selected = _config(reasoning_effort=effort)
     normalize_model_config(selected)  # Runtime-profile initialization is process scoped.
     environment = dict(os.environ)
 
@@ -135,7 +136,7 @@ def test_model_adapter_preserves_proxy_and_other_sessions(runtime_paths):
         "base_url": second.base_url, "api_key": second.api_key,
         "api_mode": "codex_responses",
     }]
-    assert second.reasoning_config == {"enabled": True, "effort": "high"}
+    assert second.reasoning_config == {"enabled": True, "effort": effort}
     assert second._config_context_length == 128_000
     assert second._aux_compression_context_length_config == 128_000
     assert second.context_compressor.context_length == 128_000
