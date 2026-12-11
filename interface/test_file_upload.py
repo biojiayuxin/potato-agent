@@ -221,6 +221,11 @@ users:
     )
     monkeypatch.setattr(
         interface_app_mod,
+        "get_auth_user_by_id",
+        lambda user_id: auth_db_mod.get_auth_user_by_id(user_id, db_path=auth_db),
+    )
+    monkeypatch.setattr(
+        interface_app_mod,
         "get_runtime_state",
         lambda user_id: runtime_state_mod.get_runtime_state(user_id, db_path=auth_db),
     )

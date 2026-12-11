@@ -16,6 +16,7 @@ from typing import Any
 import yaml
 
 from interface.subprocess_env import interface_subprocess_env
+from interface.web_task_policy import task_prefix
 
 from interface.file_browser_policy import DEFAULT_PUBLIC_DATA_PATH
 from interface.hermes_profile import (
@@ -484,6 +485,7 @@ def build_systemd_unit(config: dict[str, Any], user: HermesTarget) -> str:
         raise RuntimeError("hermes.runtime_profile_path must be a filesystem path.")
     runtime_env = runtime_profile_environment(
         profile_path=configured_profile_path,
+        web_task_isolation=user.web_task_isolation,
         browser_cdp_url=str(hermes_cfg.get("browser_cdp_url") or ""),
     )
     runtime_profile_lines = []
@@ -492,11 +494,17 @@ def build_systemd_unit(config: dict[str, Any], user: HermesTarget) -> str:
             "Environment=HERMES_RUNTIME_PROFILE_PATH="
             f"{runtime_env['HERMES_RUNTIME_PROFILE_PATH']}"
         )
+    browser_dependencies = []
+    if user.web_task_isolation:
+        socket = f"potato-web-browser@{linux_user}.socket"
+        service = f"potato-web-browser@{linux_user}.service"
+        browser_dependencies = [f"Requires={socket}", f"After={socket}", f"PropagatesStopTo={socket} {service}"]
     return "\n".join(
         [
             "[Unit]",
             f"Description={rendered_description}",
             "After=network.target",
+            *browser_dependencies,
             "",
             "[Service]",
             "Type=simple",
@@ -522,7 +530,7 @@ def build_systemd_unit(config: dict[str, Any], user: HermesTarget) -> str:
             f"Environment=AGENT_BROWSER_EXECUTABLE_PATH={runtime_env['AGENT_BROWSER_EXECUTABLE_PATH']}",
             *runtime_profile_lines,
             f"ExecStartPre=/usr/bin/install -d -m 0700 -- {runtime_temp_dir}",
-            f"ExecStart={hermes_bin} gateway run --replace",
+            "ExecStart=" + " ".join((*task_prefix(user.web_task_isolation), hermes_bin, "gateway run --replace")),
             *AGENT_SERVICE_PRIORITY_DIRECTIVES,
             "UMask=0077",
             "PrivateTmp=yes",
@@ -767,6 +775,33 @@ def service_operation_lock(service_name: str):
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def _check_web_gateway_policy(user: HermesTarget) -> None:
+    properties = _run_command([
+        "systemctl", "show", user.systemd_service, "-p", "ExecStart", "-p", "Requires",
+    ])
+    loaded = dict(line.split("=", 1) for line in properties.splitlines() if "=" in line)
+    prefix = "argv[]=" + " ".join(task_prefix(True)) + " "
+    socket_unit = f"potato-web-browser@{user.linux_user}.socket"
+    if prefix not in loaded.get("ExecStart", "") or socket_unit not in loaded.get("Requires", "").split():
+        raise RuntimeError("Refresh the registered user's systemd unit before starting the isolated runtime.")
+
+
+def _wait_for_web_gateway_profile(service: str, timeout_seconds: int) -> None:
+    # Type=simple can report active between fork and setpriv's exec.
+    deadline = time.monotonic() + min(3, timeout_seconds)
+    while True:
+        pid = _run_command(["systemctl", "show", service, "-p", "MainPID", "--value"]).strip()
+        if pid.isdecimal() and pid != "0":
+            try:
+                if Path(f"/proc/{pid}/attr/current").read_text().strip() == "potato-web-task (enforce)":
+                    return
+            except (ProcessLookupError, FileNotFoundError):
+                pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError("The running gateway requires a restart under the enforcing AppArmor profile.")
+        time.sleep(0.1)
+
+
 def ensure_service_ready(
     user: HermesTarget,
     *,
@@ -775,6 +810,8 @@ def ensure_service_ready(
     require_binary("systemctl")
     with service_operation_lock(user.systemd_service):
         repair_session_db_permissions(user)
+        if user.web_task_isolation:
+            _check_web_gateway_policy(user)
         was_active = is_service_active(user.systemd_service)
         if not was_active:
             start_service(user.systemd_service)
@@ -790,6 +827,9 @@ def ensure_service_ready(
             if debug_info:
                 detail = f"{detail}\n\n{debug_info}"
             raise RuntimeError(detail) from exc
+
+        if user.web_task_isolation:
+            _wait_for_web_gateway_profile(user.systemd_service, timeout_seconds)
 
     return {
         "status": "ready",

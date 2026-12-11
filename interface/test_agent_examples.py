@@ -208,7 +208,7 @@ def mock_api(page, *, authenticated=True, sessions=None, user_id="example-test")
         request = route.request
         path = urlsplit(request.url).path
         calls.append((request.method, path, request.post_data))
-        if path in {"/api/auth/signin", "/api/auth/temporary"}:
+        if path == "/api/auth/signin":
             authenticated = True
             route.fulfill(json=user)
             return
@@ -348,10 +348,9 @@ def test_loaded_context_ignores_unsubmitted_input(page, site, module):
 
 
 @browser_test
-@pytest.mark.parametrize("auth", ["signin", "temporary"])
 @pytest.mark.parametrize("refresh", [False, True])
 @pytest.mark.parametrize("path,module", [("/genes", "genes"), ("/synteny", "synteny")])
-def test_initial_login_receives_example_after_refresh_and_waits_for_send(page, site, auth, refresh, path, module):
+def test_initial_login_receives_example_after_refresh_and_waits_for_send(page, site, refresh, path, module):
     from playwright.sync_api import expect
 
     calls = mock_api(page, authenticated=False)
@@ -362,15 +361,11 @@ def test_initial_login_receives_example_after_refresh_and_waits_for_send(page, s
     if refresh:
         page.reload()
         expect(page.locator("#login-view")).to_be_visible()
-    if auth == "signin":
-        page.locator("#show-login-button").click()
-        page.locator("#email").fill("research@example.com")
-        page.locator("#password").fill("Example123!")
-        page.locator('#login-form button[type="submit"]').click()
-    else:
-        page.locator("#show-temporary-button").click()
-        page.locator("#temporary-agreement-checkbox").check()
-        page.locator("#temporary-confirm-start").click()
+    expect(page.get_by_role("button", name="Quick Start")).to_have_count(0)
+    page.locator("#show-login-button").click()
+    page.locator("#email").fill("research@example.com")
+    page.locator("#password").fill("Example123!")
+    page.locator('#login-form button[type="submit"]').click()
     wait_workspace(page)
     expected = page.evaluate("name => PotatoAgentExamples.build(name)", module)
     expect(page.locator("#prompt-input")).to_have_value(expected)

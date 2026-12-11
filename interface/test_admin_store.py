@@ -4,6 +4,7 @@ import sqlite3
 
 import pytest
 
+from interface.test_legacy_account_fixture import seed_legacy_temporary_user
 from interface import admin_store, auth_db
 
 
@@ -44,7 +45,7 @@ def test_role_changes_revoke_sessions_and_protect_last_admin(tmp_path) -> None:
 def test_temporary_user_cannot_be_promoted(tmp_path) -> None:
     db_path = tmp_path / "interface.db"
     auth_db.ensure_auth_db(db_path)
-    temporary = auth_db.create_temporary_user(
+    temporary = seed_legacy_temporary_user(
         username="temp_1234567890_0123abcd",
         email="temp@temporary.example",
         password="random password",
@@ -86,7 +87,7 @@ def test_temporary_cleanup_retires_identity_and_deletes_storage(tmp_path) -> Non
     db_path = tmp_path / "interface.db"
     auth_db.ensure_auth_db(db_path)
     username = "temp_1234567890_0123abcd"
-    user = auth_db.create_temporary_user(
+    user = seed_legacy_temporary_user(
         username=username,
         email="temp@temporary.example",
         password="random password",
@@ -126,7 +127,7 @@ def test_auth_initialization_preserves_retired_identity_pending_cleanup(
     db_path = tmp_path / "interface.db"
     formal = _formal_user(db_path)
     username = "temp_1234567890_0123abcd"
-    temporary = auth_db.create_temporary_user(
+    temporary = seed_legacy_temporary_user(
         username=username,
         email="temp@temporary.example",
         password="random password",
@@ -154,7 +155,7 @@ def test_auth_initialization_preserves_retired_identity_pending_cleanup(
 
     assert auth_db.delete_user_by_id(temporary.id, db_path=db_path)
     with pytest.raises(auth_db.PrincipalReuseError):
-        auth_db.create_temporary_user(
+        auth_db.upsert_user(
             username=username,
             email="replacement@temporary.example",
             password="random password",
@@ -166,7 +167,7 @@ def test_auth_initialization_preserves_retired_identity_pending_cleanup(
 @pytest.mark.parametrize("mismatch", ["user_id", "account_type"])
 def test_auth_initialization_rejects_mismatched_retired_identity(tmp_path, mismatch):
     db_path = tmp_path / "interface.db"
-    temporary = auth_db.create_temporary_user(
+    temporary = seed_legacy_temporary_user(
         username="temp_1234567890_0123abcd",
         email="temp@temporary.example",
         password="random password",

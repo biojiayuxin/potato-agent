@@ -3,7 +3,7 @@
 `/` and `/lite` restore account information and display the portal. `/chat`
 uses the same Lite HTML, JavaScript, and styles. When Web Locks are available,
 it starts the runtime only after acquiring `potato-chat-workspace-v1`. Successful interactive
-sign-in and Quick Start enter `/chat`. The Potato Agent module navigation and
+sign-in opens `/chat`. The Potato Agent module navigation and
 the small-screen notice's return link open `/lite` without starting the runtime.
 Example buttons enter `/chat`; legacy `/#share=...` and `/lite#example=...` links
 are normalized in the browser.

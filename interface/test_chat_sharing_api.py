@@ -121,18 +121,6 @@ def _signin(client: TestClient, app_mod, username: str) -> None:
     assert response.status_code == 200, response.text
 
 
-def _temporary_signin(client: TestClient, app_mod) -> dict[str, object]:
-    response = client.post(
-        "/api/auth/temporary",
-        json={
-            "agreement_version": app_mod.CURRENT_AGREEMENT_VERSION,
-            "agreement_accepted": True,
-        },
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
 def test_share_endpoints_require_auth_protected_json_and_feature_flag(
     tmp_path, monkeypatch
 ) -> None:
@@ -258,7 +246,7 @@ def test_share_endpoints_require_auth_protected_json_and_feature_flag(
         client.close()
 
 
-def test_formal_login_and_quick_start_import_idempotently(
+def test_formal_login_imports_idempotently(
     tmp_path, monkeypatch
 ) -> None:
     app_mod, auth_db, share_store, targets, _, share_db_path = _load_app(
@@ -289,7 +277,6 @@ def test_formal_login_and_quick_start_import_idempotently(
     monkeypatch.setattr(app_mod, "_import_shared_session_sync", tracked_import)
 
     formal_client = TestClient(app_mod.app)
-    quick_client = TestClient(app_mod.app)
     try:
         _signin(formal_client, app_mod, "formal")
         first = formal_client.post(
@@ -359,50 +346,14 @@ def test_formal_login_and_quick_start_import_idempotently(
         ] == ["recipient-follow-up"]
         assert [username for username, _ in import_calls].count("formal") == 1
 
-        temporary = _temporary_signin(quick_client, app_mod)
-        runtime = quick_client.post("/api/runtime/start")
-        assert runtime.status_code == 200, runtime.text
-        quick = quick_client.post(
-            "/api/chat-shares/import",
-            headers=SHARE_HEADERS,
-            json={"token": created.token},
-        )
-        assert quick.status_code == 200, quick.text
-        assert quick.json()["created"] is True
-        assert quick.json()["session"]["title"] == "Source conversation (shared)"
-        assert any(username.startswith("temp_") for username, _ in import_calls)
-
         formal_claim = share_store.claim_chat_share_import(
             token=created.token,
             recipient_user_id=f"formal:{formal.id}",
             db_path=share_db_path,
         )
-        quick_claim = share_store.claim_chat_share_import(
-            token=created.token,
-            recipient_user_id=f"temporary:{temporary['id']}",
-            db_path=share_db_path,
-        )
         assert formal_claim.status == share_store.CLAIM_STATUS_COMPLETED
-        assert quick_claim.status == share_store.CLAIM_STATUS_COMPLETED
     finally:
         formal_client.close()
-        quick_client.close()
-
-
-def test_quick_start_cannot_create_shares(tmp_path, monkeypatch) -> None:
-    app_mod, _, _, _, _, _ = _load_app(tmp_path, monkeypatch)
-    client = TestClient(app_mod.app)
-    try:
-        _temporary_signin(client, app_mod)
-        response = client.post(
-            "/api/sessions/source-1/shares",
-            headers=SHARE_HEADERS,
-            json={},
-        )
-        assert response.status_code == 403
-        assert response.json()["detail"]["code"] == "formal_account_required"
-    finally:
-        client.close()
 
 
 def test_import_recovers_same_destination_after_receipt_write_failure(

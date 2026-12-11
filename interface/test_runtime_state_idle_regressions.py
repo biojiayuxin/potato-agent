@@ -13,6 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from interface.test_legacy_account_fixture import seed_legacy_temporary_user
 import interface.auth_db as auth_db
 import interface.display_store as display_store
 from interface.runtime_state import (
@@ -443,16 +444,7 @@ def test_service_stop_deadline_stays_below_sleep_claim_ttl(monkeypatch) -> None:
     assert sum(timeout or 0 for _, timeout in calls) < 5 * 60
 
 
-@pytest.mark.parametrize(
-    ("is_temporary", "expected_text"),
-    [
-        (False, "Workspace slept"),
-        (True, "Temporary workspace expired"),
-    ],
-)
-def test_activity_middleware_reports_the_matching_sleep_reason(
-    monkeypatch, is_temporary: bool, expected_text: str
-) -> None:
+def test_activity_middleware_reports_idle_sleep(monkeypatch) -> None:
     import asyncio
     import json
     import interface.app as app_mod
@@ -467,7 +459,7 @@ def test_activity_middleware_reports_the_matching_sleep_reason(
         app_mod,
         "_resolve_current_user",
         lambda checked_request: (
-            SimpleNamespace(id="user-1", is_temporary=is_temporary),
+            SimpleNamespace(id="user-1"),
             None,
         ),
     )
@@ -481,7 +473,7 @@ def test_activity_middleware_reports_the_matching_sleep_reason(
     )
 
     assert response.status_code == 401
-    assert expected_text in json.loads(response.body)["detail"]
+    assert "Workspace slept" in json.loads(response.body)["detail"]
 
 
 def test_current_user_dependency_reuses_middleware_auth_resolution(monkeypatch) -> None:
@@ -768,7 +760,7 @@ def test_idle_check_cleans_temporary_user(monkeypatch) -> None:
     auth_db.ensure_auth_db(db_path)
     display_store.ensure_display_store(db_path)
     ensure_runtime_state_store(db_path)
-    user = auth_db.create_temporary_user(
+    user = seed_legacy_temporary_user(
         username="temp_1",
         email="temp_1@temporary.example",
         password="random-password",

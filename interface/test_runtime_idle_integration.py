@@ -16,6 +16,7 @@ import time
 
 import pytest
 
+from interface.test_legacy_account_fixture import seed_legacy_temporary_user
 from interface.test_temporary_users import _load_app
 
 
@@ -24,7 +25,7 @@ def test_idle_sweep_updates_auth_and_admin_for_all_account_types(tmp_path, monke
     runtime = importlib.import_module("interface.runtime_state")
     users = {}
     for name in ("overdue", "recent", "leased", "background", "temp_overdue", "temp_retired"):
-        create = auth.create_temporary_user if name.startswith("temp_") else auth.upsert_user
+        create = seed_legacy_temporary_user if name.startswith("temp_") else auth.upsert_user
         users[name] = create(
             username=name, email=f"{name}@example.test", password="test-password",
             mapping_username=name, db_path=db_path,
@@ -56,7 +57,7 @@ def test_idle_sweep_updates_auth_and_admin_for_all_account_types(tmp_path, monke
     for name in ("overdue", "temp_overdue"):
         before = runtime.get_runtime_state(users[name].id)
         client.cookies.set(app.SESSION_COOKIE_NAME, tokens[name])
-        assert client.get("/api/auth/session").json()["authenticated"] is True
+        assert client.get("/api/auth/session").json()["authenticated"] is (name == "overdue")
         assert runtime.get_runtime_state(users[name].id) == before
 
     helper_source = """
@@ -133,7 +134,7 @@ def test_thirty_minute_boundary_for_both_account_types(
     runtime = importlib.import_module("interface.runtime_state")
     now = int(time.time())
     monkeypatch.setattr(runtime, "_now", lambda: now)
-    create = auth.create_temporary_user if temporary else auth.upsert_user
+    create = seed_legacy_temporary_user if temporary else auth.upsert_user
     user = create(
         username="boundary", email="boundary@example.test", password="test-password",
         mapping_username="boundary", db_path=db_path,

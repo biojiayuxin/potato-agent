@@ -87,13 +87,12 @@ def screenshot(page, name):
         page.screenshot(path=str(Path(directory) / f"{mode}-{name}.png"))
 
 
-@pytest.mark.parametrize("temporary", [False, True])
-def test_idle_tab_polls_without_renewing_activity_and_obeys_revocation(context, site, temporary):
+def test_idle_tab_polls_without_renewing_activity_and_obeys_revocation(context, site):
     from playwright.sync_api import expect
 
     calls = mock_api(context, user_id="idle-audit")
     user = {"id": "idle-audit", "username": "idle-audit", "name": "Idle audit",
-            "is_temporary": temporary}
+            "is_temporary": False}
     authenticated = True
     polls = []
 
@@ -128,8 +127,7 @@ def test_idle_tab_polls_without_renewing_activity_and_obeys_revocation(context, 
     assert not page.evaluate("workspaceTest.state.user")
 
 
-@pytest.mark.parametrize("auth", ["signin", "temporary"])
-def test_login_and_example_entry_work_with_available_lock_mode(context, site, auth):
+def test_login_and_example_entry_work_with_available_lock_mode(context, site):
     from playwright.sync_api import expect
 
     calls = mock_api(context, authenticated=False)
@@ -144,15 +142,11 @@ def test_login_and_example_entry_work_with_available_lock_mode(context, site, au
     page.locator("#ask-potato-agent").click()
     expect(page).to_have_url(site + "/chat")
     page.reload()
-    if auth == "signin":
-        page.locator("#show-login-button").click()
-        page.locator("#email").fill("research@example.com")
-        page.locator("#password").fill("Example123!")
-        page.locator('#login-form button[type="submit"]').click()
-    else:
-        page.locator("#show-temporary-button").click()
-        page.locator("#temporary-agreement-checkbox").check()
-        page.locator("#temporary-confirm-start").click()
+    expect(page.get_by_role("button", name="Quick Start")).to_have_count(0)
+    page.locator("#show-login-button").click()
+    page.locator("#email").fill("research@example.com")
+    page.locator("#password").fill("Example123!")
+    page.locator('#login-form button[type="submit"]').click()
     ready(page)
     expect(page.locator("#prompt-input")).to_have_value(page.evaluate("PotatoAgentExamples.build('genes')"))
     assert starts(calls) == 1

@@ -4,14 +4,7 @@ Potato Agent 是 Hermes Agent 的多用户网页入口。当前部署模型面�
 root 运行，每个网页账号绑定到一个独立 Linux 用户，每个 Linux 用户拥有自己的 Hermes
 runtime、home、工作目录和 systemd service。
 
-本文档是当前安全部署方式的唯一说明。不要把运行时数据库、用户映射文件或密钥放在
-Git checkout 里。
-
-部署前先确认目标主机。本机测试服务器与 `potato-agent.ynnu.edu.cn` 对应的 YNNU 生产服务器是独立部署，
-代码、模型目录、用户数据和 release 状态分别管理。2026-10-08 的统一模型目录升级已在本机测试服务器
-完成部署验证；这不表示 YNNU 生产服务器已升级。本文中的命令均作用于执行命令的目标主机。
-本次模型升级的现状判断、独立过渡包、迁移顺序及验收见
-[YNNU 模型升级操作手册](docs/YNNU_MODEL_UPGRADE.md)。
+本指南适用于新主机及已有部署。各站点分别管理模型目录、用户数据与 release，部署前从目标机确认当前配置和版本。数据库、映射和凭据存放在受保护的运行目录。
 
 ## 架构
 
@@ -38,10 +31,7 @@ Git checkout 里。
 - Public Dashboard 入口：`/dashboard`；通过 Interface 公开汇总 model proxy 已记录用量，并读取静态更新记录，
   部署和维护见 [16.2 节](#162-公开-dashboard)。
 - 新 Hermes 源码和构建入口：仓库内的 `hermes-lite/`。
-- 当前 immutable 运行时：`/opt/potato-hermes-lite/current`；精确版本和 wheel hash 见下方
-  “Hermes Lite 运行时”章节。
-- `/opt/hermes-agent-src` 和 `/opt/hermes-agent-venv` 已不参与在线进程，仅在实际用户验收和观察期完成前
-  保留作 legacy 回滚来源。
+- Lite 运行时入口为 `/opt/potato-hermes-lite/current`。版本、wheel hash 和回滚目标通过目标机的 release manifest 与 symlink 核对。
 - interface Python 环境：`/opt/interface-env`。
 
 `POTATO_AGENT_STATE_DIR` 只是在未设置专用变量时，为 mapping、Interface auth/archive/chat share DB、model proxy
@@ -81,8 +71,7 @@ Lite 源码中的主要边界如下：
 - `custom` model provider，以及 `codex_responses`、`chat_completions` 两种 API mode；
 - terminal/process、文件、现有模型视觉链路、本地 browser、skills、代码执行、todo、内置 memory、
   session search 和 delegation；
-- 现有图片附件、approval 和 interrupt 契约。Lite 不再额外增加原生图片协议，也不增加
-  `clarify`、`sudo`、`secret` 网页交互。
+- 图片附件、`read_image` 和 `browser_vision` 按对话模型的视觉能力提供图片。
 
 物理删除或由 profile 禁用的能力：
 
@@ -117,41 +106,11 @@ PY
 mapping 动态读取。构建、切换、验收和回滚流程见
 本文第 6.3 至 6.7 小节及 [`hermes-lite/README.md`](hermes-lite/README.md)。
 
-`0.19.0+potato.lite.2` 修复辅助请求参数构造器对已裁剪 `agent.anthropic_adapter` 的无条件导入；
-该历史辅助图片入口已退役；当前 `read_image` 和 `browser_vision` 直接向主模型提供图片，
-模型目录默认 `supports_vision: true`。
-
-`0.19.0+potato.lite.3` 已于 2026-07-29 完成安全切换，包含私有 runtime 临时目录、命令正文移出 argv、
-`processes.json` 私有化、模型代理凭据隔离和 Interface credential 边界修复。新部署仍必须完成本文列出的
-systemd credential、专用模型代理账号、固定 privileged helper、宿主 `hidepid=2` 和 6.7 小节验收；这些
-宿主设置不会仅靠同步源码自动生效。
-
-### 0.19.0 Potato Lite 依赖更新
-
-`0.19.0+potato.lite.3` 不使用安装时动态解析的依赖集合。Lite 与 Interface 均以 CPython 3.12、Linux x86_64
-全量 hash lock 安装，wheelhouse 文件名、大小和 SHA256 另由 manifest 绑定：
-
-| 边界 | 固定版本或范围 | 说明 |
-| --- | --- | --- |
-| Lite | `PyJWT[crypto]==2.13.0` | JWT crypto extra 固定到已审计版本 |
-| Lite | `urllib3>=2.7,<3` | 阻止回退到旧主版本并限制未来破坏性升级 |
-| Lite | `cryptography==48.0.1` | 替代已被 OSV 标记 HIGH 的 `46.0.7` |
-| Lite | `certifi==2026.5.20` | 固定 TLS 根证书集合 |
-| Lite | `Pillow==12.3.0` | 修复 `12.2.0` 的多项 HIGH 图像解析公告 |
-| Interface | `fastapi==0.136.1` | 固定 ASGI 框架版本 |
-| Interface | `starlette==1.3.1` | 固定请求/WebSocket 基础实现版本 |
-
-Lite 完整闭包见
-[`hermes-lite/manifests/requirements-py312-linux-x86_64.lock`](hermes-lite/manifests/requirements-py312-linux-x86_64.lock)，
-Interface 完整闭包见
-[`interface/requirements-py312-linux-x86_64.lock`](interface/requirements-py312-linux-x86_64.lock)。安装必须同时使用
-`--require-hashes --no-index` 和对应 wheelhouse。Lite 项目 wheel 单独使用 `--no-deps` 安装，Lite installer
-还会校验 distribution/file fingerprint；Interface 则在安装前核对 lock hash 和 wheelhouse 精确 inventory，
-安装后执行 `pip check`。
+Lite 与 Interface 在 CPython 3.12、Linux x86_64 上分别使用带 hash 的依赖锁和 wheelhouse manifest。版本以相应 release 的 lock 为准。离线安装使用 `--require-hashes --no-index`，Lite 项目 wheel 另以 `--no-deps` 安装，安装后执行 `pip check`。[Lite 依赖锁](hermes-lite/manifests/requirements-py312-linux-x86_64.lock) · [Interface 依赖锁](interface/requirements-py312-linux-x86_64.lock)
 
 ## 安全边界
 
-目标安全部署要求以下边界；本次仓库改动不会自动改变现网，必须完成本文安全切换步骤后逐项验收：
+部署后按以下边界验收。
 
 1. `/srv/potato_agent` 只允许 `root` 和 `potato-interface` 组读取，普通 Hermes 用户不能读源码。
 2. `/var/lib/potato-agent/data` 由 `potato-interface` 独占，普通 Hermes 用户不能读
@@ -181,6 +140,7 @@ Interface 完整闭包见
 13. Daily Updates 由 `potato-daily-updates` oneshot 独占写入 `/srv/daily_updates`；Interface 仅通过专用
    数据组读取，模型调用使用独立 systemd credential，不借用普通 Web 用户 token。完整部署、历史三库迁移、
    验收和回滚步骤见 [`interface/DAILY_UPDATES.md`](interface/DAILY_UPDATES.md)。
+14. 网页文件、终端、Python、子任务和网关按映射加载 `potato-web-task`。全量启用时 SSH 仍沿用宿主机已有策略。独立浏览器通过本账号的 Unix socket 按需启动。[安装与截图验收](#web-browser-isolation)
 
 推荐权限：
 
@@ -234,17 +194,13 @@ find /srv/pan_genome -type d -exec chmod 0750 {} + 2>/dev/null || true
 find /srv/pan_genome -type f -exec chmod 0640 {} + 2>/dev/null || true
 ```
 
-共享服务器或公网部署如果需要在 Files 面板访问共享数据，应使用
-`INTERFACE_FILE_BROWSER_MODE=home_and_public_data`；不需要共享数据时使用 `home_only`。只有在可信
-内网机器上，并且你确实希望用户可以浏览 Linux 账号本身有权限读取的任意目录时，才使用
-`user_readable`。
+Files 使用 `home_only` 或 `home_and_public_data`。启用网页隔离时，即使站点设置 `user_readable`，有效范围也会收窄为个人目录和配置的公共数据根。文件访问还需通过目标 Linux 账号权限和敏感文件检查。
 
 ### Files 预览、下载和上传 worker
 
 文件预览、下载和上传必须同时满足源码隔离与目标用户权限检查。privileged helper 以 root 身份校验映射、
 浏览器根目录和敏感路径，并在降权前读取可信的 `interface/file_stream_worker.py` 或
-`interface/file_upload_worker.py` 源码；预览和下载还会生成完整的只读路径策略。随后通过
-`runuser -u <linux_user> -- python -I -c ...` 执行内联 worker。文件内容仍由目标 Linux 用户身份打开或
+`interface/file_upload_worker.py` 源码；预览和下载还会生成完整的只读路径策略。随后以 `runuser` 切换至目标 Linux 用户，执行 Python 内联 worker。启用网页隔离时会先通过 `setpriv --no-new-privs --apparmor-profile potato-web-task` 加载策略。文件内容仍由目标 Linux 用户身份打开或
 写入，worker 不需要、也不允许在降权后重新读取 `/srv/potato_agent`。
 
 部署时必须保持以下约束：
@@ -302,7 +258,7 @@ apt-get install -y python3.12 python3.12-venv python3-pip git curl rsync sudo bu
 
 `micromamba` 推荐系统级安装到 `/opt/micromamba/bin/micromamba`，但环境根目录使用每个
 Linux 用户自己的 `$HOME/.micromamba`。这样网页用户运行 Hermes skill 时，可以在自己的 home
-下创建和维护隔离环境，不需要写入 `/opt` 或项目目录。
+下创建和维护自己的环境。网页 AppArmor 基础策略覆盖 `/opt/potato-bio/` 和 Lite release；对位于其他 `/opt` 前缀的 micromamba 或工作流依赖，要按实际工具配置只读/执行权限，并从网页任务验收。
 
 已部署服务器上的约定配置是：
 
@@ -314,7 +270,7 @@ MAMBA_ROOT_PREFIX: $HOME/.micromamba
 
 ### 生物信息系统软件和共享环境
 
-README 不维护具体软件或环境清单；实际需求由要上线的 skill、工作流和数据资产决定。部署前先检查普通用户的
+所需软件由要上线的 skill、工作流和数据资产决定。部署前先检查目标账号在实际任务入口的
 干净 `PATH` 和 `/opt/potato-bio/current`，只有两处都不能提供所需能力时才安装。安装分析依赖不得顺带修改
 仓库 `skills/` 或覆盖用户 `~/.hermes/skills`；环境部署与 skill 发布是两个独立变更面。
 
@@ -518,7 +474,7 @@ manifest 在观察期结束且确认没有进程使用前不得删除。不要�
 
 ## 全新部署
 
-下面假设你已经把仓库 clone 或复制到一个临时工作目录。
+从审查过的 checkout 开始。空主机先同步代码、建立服务账号和状态目录，再安装 Lite（第 6.1–6.5 节）与 Interface Python 环境（第 11 节）。第 7–10 节中的数据构建命令需要这个 Python 环境，按站点启用的查看器执行。第 12 节初始化模型目录后，按第 6.8 节设置网页隔离，安装 helper 和服务，再开放注册。已有站点切换 Lite release 使用第 6.6 节。
 
 ### 1. 同步代码到 `/srv/potato_agent`
 
@@ -545,6 +501,7 @@ rsync -a --delete \
   --exclude 'node_modules/' \
   --exclude '.coverage' \
   --exclude '.DS_Store' \
+  --exclude '/storcli.log*' \
   --exclude '*.bak' \
   --exclude '*.bak-*' \
   --exclude '*.orig' \
@@ -598,12 +555,6 @@ test -f /srv/potato_agent/interface/static/shared/feedback.css
 test -f /srv/potato_agent/interface/static/shared/feedback.js
 test -f /srv/potato_agent/interface/static/about/index.html
 test -f /srv/potato_agent/interface/static/about/potato-agent-architecture.png
-```
-
-同步后确认 Lite 源码自带的旧 `plan` 技能已被删除，避免覆盖托管的 `plan-mode` 技能：
-
-```bash
-test ! -e /srv/potato_agent/hermes-lite/skills/software-development/plan/SKILL.md
 ```
 
 ### 2. 创建服务用户和状态目录
@@ -920,14 +871,15 @@ test ! -e "$BROWSER_ASSETS/browser/chrome/chrome-linux64/chrome-sandbox"
 
 #### 6.3 测试、隔离验证和重复构建
 
-Lite 单测与 packaging 测试必须联合收集，避免 CI 与本地验证边界不一致：
+Lite 单测与 packaging 测试一起运行。端到端测试会启动 FastAPI 模型代理，将 `TEST_PYTHON` 设为已安装 `interface/requirements.txt` 和 pytest 的测试环境解释器。网关子进程使用第 6.1 节的 `BUILD_PYTHON` 加载 Lite 依赖。
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 "$BUILD_PYTHON" -B -m pytest \
   -q -p no:cacheprovider -c /dev/null \
   hermes-lite/tests hermes-lite/tests_packaging
 
-PYTHONDONTWRITEBYTECODE=1 "$BUILD_PYTHON" -B -m pytest \
+: "${TEST_PYTHON:?set to the Interface test environment Python}"
+HERMES_LITE_E2E_PYTHON="$BUILD_PYTHON" "$TEST_PYTHON" -B -m pytest \
   -q -p no:cacheprovider -c /dev/null \
   hermes-lite/tests_e2e/test_mock_provider_e2e.py
 
@@ -1008,7 +960,7 @@ install -o root -g root -m 0755 \
   "$BUILD_ROOT/install_lite_release.sh"
 ```
 
-从构建 manifest 生成从未使用过的 release ID；时间戳避免同一版本的失败安装复用旧目录，version 中的 `+`
+从构建 manifest 生成从未使用过的 release ID；时间戳用于区分同一版本的安装尝试，version 中的 `+`
 需要替换为 release ID 允许的 `-`：
 
 ```bash
@@ -1163,6 +1115,7 @@ rsync -a \
   --exclude 'node_modules/' \
   --exclude '.coverage' \
   --exclude '.DS_Store' \
+  --exclude '/storcli.log*' \
   --exclude '*.bak' \
   --exclude '*.bak-*' \
   --exclude '*.orig' \
@@ -1211,7 +1164,7 @@ cutover 还会拒绝 `/srv/potato_agent` 中任何遗留的 SQLite/DB 及 WAL/SH
 完成独立备份和受控迁移并验证新位置，再人工删除源码树中的旧副本；不能把预检报出的文件当作缓存盲删，
 尤其不能直接删除可能承载用户聊天记录的数据库。
 
-每次切换都从当次受保护 mapping 动态读取 mapped user 数，并在执行前人工核对；README 不记录固定数量：
+每次切换都从目标机的受保护 mapping 读取用户数，并在执行前核对。
 
 ```bash
 MAPPING=/var/lib/potato-agent/config/users_mapping.yaml
@@ -1400,30 +1353,64 @@ cat "$BACKUP/state-compare.json"
 不要在同一个 mapped Linux 用户下并行手工启动 `tui_gateway.entry`；它具有单实例语义，可能替换正在运行的
 gateway guard。任何带 `--delete` 的命令都不得指向 mapping、Interface data、`HERMES_HOME` 或用户 workdir。
 
-#### 6.8 浏览器 CDP 可选配置
+<a id="web-browser-isolation"></a>
 
-immutable release 安装到 `/opt/potato-hermes-lite/releases/<release-id>`，并由
-`/opt/potato-hermes-lite/current` 指向当前版本。若另有 root 管理的本地 Chromium CDP supervisor，可提供
-已经解析好的 loopback WebSocket；Interface 不会通过 HTTP 探测 `/json/version`：
+#### 6.8 网页任务隔离与 Chromium 截图
 
-```yaml
-hermes:
-  runtime_profile_path: /opt/potato-hermes-lite/current/config/runtime-profile.yaml
-  browser_cdp_url: ws://127.0.0.1:9222/devtools/browser/<browser-id>
+在 root 管理的 `/var/lib/potato-agent/config/users_mapping.yaml` 中，`hermes.web_task_isolation: true` 对所有网页账号生效，包括管理员、绑定已有 Linux 用户的账号和以后注册的账号。默认值为 `false`，灰度发布可填写 mapping 用户名列表。策略由网页任务启动器加载。通过 SSH 登录同一 Linux 账号时沿用宿主机原有权限。
+
+**首次安装。** 在目标机安装 `apparmor`、`apparmor-utils`、`bubblewrap`、`slirp4netns` 和 `util-linux`。确认内核支持下述 AppArmor 功能，按沙盒安装说明发布客户端、两个 profile 和 systemd socket/service 模板，再启用映射。保留 `unshare --mount --propagation private` 启动器，使网络辅助进程的挂载操作局限在浏览器命名空间。浏览器以目标用户身份运行，使用私有 procfs 和 Chromium 原生沙箱。[沙盒安装步骤](packaging/web-sandbox/README.md)
+
+浏览器使用独立的普通 Linux 账号（UID ≥ 1000），主目录应为 passwd 登记的 `/home/<linux_user>` 或 `/mnt/data/<linux_user>`，由该用户拥有。绑定非 `hmx` 账号时，在 `/etc/apparmor.d/local/potato-web-task` 写入该账号经核对的具体主目录规则，并重新加载 profile。新站点在第 12 节初始化模型目录后、开放注册前设置映射。已有站点首次启用须同步支持隔离的 Interface 和 helper 代码，按本文“仅刷新每用户 unit 模板”更新网关，在任务空闲时切换现有网关和 Interface 的 TUI bridge。用 `systemctl show "$HERMES_UNIT" -p Requires -p ExecStart` 核对相应账号的浏览器 socket 依赖和 `potato-web-task` 启动参数。
+
+**升级已启用隔离的站点。** 以下操作只更新浏览器组件。使用经过审查且由 root 管理的同版 `packaging/web-sandbox/` 作为来源。下例假定代码已发布到 `/srv/potato_agent`。先保留原 profile、启动器、worker 和验收脚本供回退。站点自己的 `local/potato-web-task` 规则继续单独维护。以下命令使用 Bash。
+
+```bash
+(
+  set -eu
+  src=/srv/potato_agent/packaging/web-sandbox
+  libexec=/usr/local/libexec/potato-web
+  grep -qx yes /sys/kernel/security/apparmor/features/domain/disconnected.path
+  apparmor_parser -Q -K "$src/potato-web-task"
+
+  backup=$(mktemp -d /var/backups/potato-browser.XXXXXXXX)
+  printf 'Browser rollback files: %s\n' "$backup"
+  cp -a /etc/apparmor.d/potato-web-task "$libexec"/{browser-service.py,browser-worker.py,check_canary.py} "$backup/"
+  for f in browser-service.py browser-worker.py check_canary.py; do
+    install -o root -g root -m 0644 "$src/$f" "$libexec/$f.new"
+    mv -Tf "$libexec/$f.new" "$libexec/$f"
+  done
+  install -o root -g root -m 0644 "$src/potato-web-task" /etc/apparmor.d/.potato-web-task.new
+  mv -Tf /etc/apparmor.d/.potato-web-task.new /etc/apparmor.d/potato-web-task
+  apparmor_parser -r -T -W /etc/apparmor.d/potato-web-task
+)
+systemctl list-units --state=running 'potato-web-browser@*.service'
 ```
 
-`browser_cdp_url` 只接受无认证、无 query、使用字面量 loopback IP 的 `ws://`/`wss://` DevTools endpoint；
-`localhost` 不会触发 DNS 或 hosts 解析。未配置时保持为空，因此 `browser_cdp` 和 `browser_dialog` 不会通过
-真实 availability check。这些浏览器工具允许按运行环境动态隐藏；27 项始终只是逻辑上限。
+待相应账号的浏览器任务结束后，逐个停止上面列出的旧浏览器实例。将 `LINUX_USER` 设为映射中的 **Linux 用户名**。网关运行时，socket 保持监听，下一次浏览器调用会创建使用新 DNS 配置的沙盒。此次修复只涉及 AppArmor 和 libexec 文件，无需重建 Lite wheel 或重启 Interface。若另行更改了 systemd 模板，安装模板后还需执行 `systemctl daemon-reload`。
 
-新的每用户 Hermes service 默认使用 `/opt/potato-hermes-lite/current/venv/bin/hermes`。现有生产 mapping 保留
-`/usr/local/bin/hermes` 兼容入口，但该 symlink 必须解析到 Lite current venv，不能再指向 legacy venv。
+```bash
+: "${LINUX_USER:?set to the mapped Linux username}"
+systemctl stop "potato-web-browser@${LINUX_USER}.service"
+systemctl is-active "potato-web-browser@${LINUX_USER}.socket"
+```
 
-Hermes 0.16.0 的 gateway 重启流程默认会等待 `agent.restart_drain_timeout=180` 秒完成 drain。Potato Agent
-生成的每用户 systemd unit 默认写入 `TimeoutStopSec=210`，也就是 `restart_drain_timeout + 30` 秒。若在全局
-`hermes.config_overrides.agent.restart_drain_timeout` 或用户
-`config_overrides.agent.restart_drain_timeout` 中覆盖该值，生成的 unit 会按覆盖值加 30 秒计算；只有显式设置
-`hermes.service.timeout_stop_sec` 时才使用手写值。
+**验收。** 登录测试账号，进入**网页智能体的终端**执行下面的命令。它会冷启动或连接本账号的 Chromium，经实际导航和截图工具打开 SpudDB、解码 PNG，同时检查私有进程视图、宿主敏感目录限制和 Chromium 原生沙箱。成功时输出 `Private browser canary passed`。更换站点可替换 URL 为允许访问的公网 HTTPS 页面。省略 `--url` 仅执行离线部分。要核对用户可见结果，可再让智能体把截图保存到工作区，从 Files 打开查看。
+
+```bash
+/opt/potato-hermes-lite/current/venv/bin/python3 -I /usr/local/libexec/potato-web/check_canary.py \
+  --url https://spuddb.uga.edu/index.shtml
+```
+
+| 症状 | 在目标机核对 |
+| --- | --- |
+| 工具返回 `Private browser service unavailable` | 先查对应 socket 是否监听，再查 `journalctl -k -g 'Failed name lookup - disconnected path'`。网页任务与 systemd 监听端处在不同挂载命名空间。当前 profile 用 `attach_disconnected.path=/potato-disconnected/` 和 `owner /potato-disconnected/run/potato-web-browser/*.sock rw,` 只放行本账号 socket。socket 权限保持 `0600`。SSH 下连接成功仍需从网页复测。 |
+| Chromium 返回 `net::ERR_NAME_NOT_RESOLVED` | 核对 `browser-service.py` 对沙盒内的 `/etc/resolv.conf` 使用 `--perms 0444 --ro-bind-data`，内容为 `nameserver 10.0.2.3`。旧实例继续使用创建时的挂载，须回收后复测。宿主机 curl 返回 200 只证明宿主机可以访问。 |
+| 冷启动首个页面出现 `net::ERR_NETWORK_CHANGED` | 同版 worker 仅针对这个导航错误重试一次。持续失败时查看实例日志 `journalctl -u "potato-web-browser@${LINUX_USER}.service"` 并复跑外网验收。 |
+
+回退时从本次备份恢复上述四个文件至原位置，重新加载 `potato-web-task`，在空闲时回收受影响的浏览器实例。重新从网页检查目录限制和截图，记录仍会重现的故障。
+
+未启用网页隔离的站点如使用 root 管理的 CDP 服务，可在 mapping 设置 `hermes.browser_cdp_url`。它只接受以字面量 loopback IP 开头、已解析的 `ws://` 或 `wss://` DevTools endpoint。启用隔离的任务使用私有浏览器，网关清空该环境配置。
 
 <a id="model-catalog-migration"></a>
 
@@ -1440,22 +1427,7 @@ sudo /opt/interface-env/bin/python -B "$CODE_SOURCE/configure_model_catalog.py" 
   --check-session-db /var/lib/potato-agent/data/interface.db --check-user-configs
 ```
 
-旧格式解析、`--migrate` 和选项 ID 迁移工具已经移除。尚未完成升级的旧站点必须先使用保留的过渡版本，
-在独立维护窗口完成凭据隔离、目录转换、SQLite 备份和 ID 迁移；不能直接切换到本版本。空主机直接按
-第 12 节初始化 schema v2。两种流程都不能把测试主机状态直接复制到 YNNU 生产服务器。
-
-用户级 `/api/models/active` 和 `active_id` / `is_active` 已删除，客户端只使用对话级设置。
-旧代理路由的解析、授权和配置匹配代码已经删除；目录中也不再允许 `legacy_ids`、`legacy_routes`。
-旧站点必须先私密备份用户配置，按原映射将启动模型及显式辅助模型改为稳定选项 ID，再清理目录中的
-旧别名字段。清理前需确认活动任务使用目录签名快照，或在维护窗口等待相关进程完成任务后重启。
-保留原签名密钥与后端定义，不按上游模型名猜测 Fast / Deep，也不改写历史运行记录。
-`--check-user-configs` 仅验证，不修改用户文件；不能只根据 SQLite 已迁移就判断可以部署。
-
-验证 `GET /api/models` 的默认值和标签、各对话的选择、忙碌限制及实际运行记录；公开接口与对话中不得
-出现上游地址或密钥。回退到不支持 schema v2 的旧代码需要匹配的配置及数据方案，不能仅切换 symlink。
-详细说明见 [MODEL_CATALOG.md](interface/MODEL_CATALOG.md)。
-旧站点实际执行时按 [YNNU 升级手册](docs/YNNU_MODEL_UPGRADE.md) 先取得已校验的过渡包；
-不能在新版代码上运行已删除的 `--migrate`，也不能把最终 cutover 的事后备份当作迁移前备份。
+新站点按第 12 节初始化 schema v2。仍使用旧模型目录、别名或选项 ID 的站点先做一致性备份，使用独立过渡版本完成转换，再运行上面的只读检查。验收包括 `GET /api/models`、对话选项和实际模型请求。需要回退到旧 schema 时，同时恢复与代码匹配的配置和数据。[过渡版本迁移与回退](docs/YNNU_MODEL_UPGRADE.md) · [模型目录约定](interface/MODEL_CATALOG.md)
 
 ### 7. 部署空间转录组查看器数据
 
@@ -1466,9 +1438,9 @@ sudo /opt/interface-env/bin/python -B "$CODE_SOURCE/configure_model_catalog.py" 
 
 ```text
 /srv/spatial_data/
-  current -> releases/2026-06-16
+  current -> releases/<release-id>
   releases/
-    2026-06-16/
+    <release-id>/
       colors.txt
       datasets.json
       data/
@@ -1489,8 +1461,8 @@ sudo /opt/interface-env/bin/python -B "$CODE_SOURCE/configure_model_catalog.py" 
 从已有 `web_viewer` 数据目录部署当前数据：
 
 ```bash
-release=/srv/spatial_data/releases/2026-06-16
-mkdir -p "$release"
+install -d -o root -g potato-interface -m 0750 /srv/spatial_data/releases
+release=$(mktemp -d /srv/spatial_data/releases/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX)
 
 rsync -a --delete \
   /path/to/web_viewer/datasets.json \
@@ -1534,14 +1506,13 @@ WGCNA 原始结果目录通常是只读目录，例如当前数据源：
 $HOME/tmp/wgcna_coexpression_export
 ```
 
-正式部署时，导出的 TSV 快照放在 `/srv/wgcna_data`，并用 `current` 指向当前 release。当前线上
-约定布局是：
+将导出的 TSV 快照放在 `/srv/wgcna_data`，用 `current` 指向已发布的版本目录。
 
 ```text
 /srv/wgcna_data/
-  current -> releases/20260713_205139
+  current -> releases/<release-id>
   releases/
-    20260713_205139/
+    <release-id>/
       tables/
         networks.tsv
         genes.tsv
@@ -1590,8 +1561,8 @@ Rscript wgcna_export/scripts/export_tom_top_edges.R \
 发布导出快照：
 
 ```bash
-release=/srv/wgcna_data/releases/$(date +%Y%m%d)
-mkdir -p "$release"
+install -d -o root -g potato-interface -m 0750 /srv/wgcna_data/releases
+release=$(mktemp -d /srv/wgcna_data/releases/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX)
 rsync -a --delete "$HOME/tmp/wgcna_coexpression_export/" "$release/"
 
 chown -R root:potato-interface /srv/wgcna_data
@@ -1624,18 +1595,7 @@ systemctl daemon-reload
 systemctl restart potato-interface.service
 ```
 
-当前 20260713_205139 release 已验证的主表规模：
-
-```text
-networks: 5
-genes: 18895
-modules: 85
-network_genes: 60000
-network_gene_kme: 1020000
-coexpression_edges_top: 6000000
-module_overlaps: 504
-shared_coexpression_edges: 551763
-```
+逐次使用 `validate_exports.py` 验证本次导出，再通过网页查询一个已知模块和基因，核对 PostgreSQL 加载结果。
 
 ### 9. 部署 Bulk RNA-Seq 表达查看器数据
 
@@ -1675,9 +1635,7 @@ mkdir -p "$(dirname "$tmp_db")"
   --output-db "$tmp_db"
 ```
 
-构建脚本默认排除非马铃薯材料 `PG0003`、`PG0009`、`PG0019`。当前源数据中 `PG0009` 和
-`PG0019` 各 9 个 run，`PG0003` 不存在；构建后的线上库样本数应为 259。排除名单和排除数量会
-写入 SQLite 的 `metadata` 表。
+构建脚本默认排除材料 `PG0003`、`PG0009` 和 `PG0019`。发布前用新库的 `metadata` 核对排除名单、数量与本次源数据。
 
 发布 SQLite 时先安装到临时文件，再原子替换，避免服务读到半成品数据库：
 
@@ -1698,17 +1656,6 @@ find /srv/bulk_rnaseq -type f -exec chmod 0640 {} +
 
 ```ini
 Environment=BULK_RNASEQ_DB_PATH=/srv/bulk_rnaseq/current/bulk_rnaseq.sqlite
-```
-
-当前过滤后数据库已验证的规模：
-
-```text
-genes: 37658
-samples: 259
-sample_name groups: 45
-sample_tissue groups: 194
-tissue groups: 15
-excluded samples: 18
 ```
 
 ### 10. 部署 Gene Catalog 数据
@@ -2130,7 +2077,7 @@ systemctl daemon-reload
 
 仅当无域名测试服务器已经由 owner 明确接受明文传输风险时，增加下面的高优先级站点 drop-in，并把占位值
 替换为该服务器实际对外的 LAN IPv4。地址只存在于 root 管理的站点配置，不写入源码或 packaged unit；使用
-明确地址也避免 Interface 同时监听 VPN、ZeroTier 或其它接口：
+`INTERFACE_BIND_HOST` 支持逗号分隔的多个明确 IPv4 地址，每个地址都应属于本站已批准的监听接口。
 
 ```bash
 cat >/etc/systemd/system/potato-interface.service.d/90-site-insecure-http.conf <<'EOF'
@@ -2151,8 +2098,7 @@ systemctl daemon-reload
 
 HTTP profile 不得通过把 `INTERFACE_ENVIRONMENT` 改成 `development` 实现；服务必须继续加载 production 的
 secret、credential、保留策略和权限检查。由于密码、session Cookie、聊天正文和上传内容都会以明文经过网络，
-只能在可信隔离网络使用。部署后必须确认仅实际 LAN IPv4 监听 `3000/tcp`，VPN、ZeroTier 或其它接口不能
-访问；站点已有主机防火墙时，还应按实际 LAN interface 和可信来源网段进一步限制来源。
+只能在可信隔离网络使用。部署后逐个验证批准的监听地址与来源网段，并确认其余接口不提供 `3000/tcp`。现有主机防火墙应按接口和来源限制访问。
 
 站点已启用 UFW 时，先把两个占位值替换为现场值，再添加限定规则并复核默认入站策略；不要执行不带
 interface/source 限制的 `ufw allow 3000/tcp`：
@@ -2195,7 +2141,7 @@ Interface 首次启动会在 `INTERFACE_FEEDBACK_DB` 创建 `feedback.db`；升�
 #### 聊天分享（默认启用）
 
 聊天分享在未设置 `INTERFACE_CHAT_SHARING_ENABLED` 时默认开启。正式账号可以为已经保存且当前不在运行中的聊天
-创建链接；正式账号和 Quick Start 临时账号都可以在认证后导入。链接没有未登录公开预览。需要全站临时停用时，
+创建链接；接收者须登录正式账号后导入。链接没有未登录公开预览。需要全站临时停用时，
 在 site drop-in 中显式设置 `Environment=INTERFACE_CHAT_SHARING_ENABLED=false` 并重启 Interface；停用只隐藏入口并
 拒绝创建/导入 API，不删除现有记录，重新启用后尚未过期且未失效的链接会恢复可用。
 
@@ -2221,7 +2167,7 @@ Interface 首次启动会在 `INTERFACE_FEEDBACK_DB` 创建 `feedback.db`；升�
   遗留 claim、source/owner/recipient tombstone 和过期链接由启动清理及每小时后台任务回收。不要手工删除这些
   协调记录或绕过分享清理直接删除源会话。
 - 删除已导入的目标聊天会保留已使用名额，同一账号再次打开链接不会重新创建副本。正式账号注销、系统托管用户
-  deprovision 和 Quick Start 清理都必须先清理该身份的分享 ownership/receipt，再删除认证记录或 Linux 用户；
+  deprovision 和历史临时账号清理都必须先清理该身份的分享 ownership/receipt，再删除认证记录或 Linux 用户；
   运维脚本应使用与 Interface 相同的 `INTERFACE_CHAT_SHARE_DB`。
 
 `chat_shares.db` 必须纳入 Interface 私有状态备份。在线 WAL 数据库不能只复制主文件，应在停止写入方后备份，
@@ -2261,8 +2207,7 @@ SQLite 时，应先按该文档生成一致性快照，再传输快照；不要�
 目标端应先停止 collector，将快照校验后原子发布到上述路径，再恢复服务。同步统一数据库时跳过旧 Knowledge
 Hub 三库迁移步骤。
 
-首次对外开放前还必须执行“一次性安全升级”中的“宿主 `/proc` 隔离（部署时必做）”，完成临时兼容性测试、
-`/etc/fstab` 持久化、受控重启和两个普通 mapped 用户的跨 UID 复测；空主机部署也不能跳过。
+对外开放前核对安全边界中的宿主进程可见性要求，并按第 6.8 节从网页检查任务和浏览器。
 
 访问地址：
 
@@ -2279,7 +2224,7 @@ http://<server-address>:3000/lite  # 仅限显式 HTTP profile
 
 ### 15. 创建用户
 
-创建系统托管的 Linux 用户和网页账号：
+网站提供正式账号注册和登录。Quick Start 临时账号的创建、登录和任务入口均已关闭。也可通过以下命令创建系统托管的 Linux 用户和网页账号。
 
 ```bash
 /opt/interface-env/bin/python /srv/potato_agent/provision_interface_user.py \
@@ -2305,9 +2250,7 @@ Hermes service 默认保持 disabled，用户进入 workspace 时再按需启动
 
 ### 16. 启用管理员监控页面
 
-`/admin` 是只读运维页面，使用正式 Interface 账号的用户名或邮箱和原密码登录；临时账号和
-`role=user` 的正式账号都不能访问。用量统计只包含 model proxy 已完整消费的成功响应，不是计费
-记录；CPU、内存和负载在进程内采样，只有用户 home 占用量每日写入 Interface auth DB。
+`/admin` 使用 `role=admin` 的正式 Interface 账号登录。监控视图只读，用量统计覆盖 model proxy 已完整消费的成功响应。CPU、内存和负载在进程内采样，用户 home 占用量每日写入 Interface auth DB。同一页面的公告表单允许管理员发布、修改和撤回站点公告。[公告管理](interface/ANNOUNCEMENTS.md)
 
 安装 credential/unit、修改 sudoers、晋升首个管理员、重启两个主服务以及启用 timer 都是独立的
 生产变更，必须获得 owner 批准。对旧部署升级时，应先按第 12 节创建并校验
@@ -2368,8 +2311,7 @@ systemctl enable --now potato-storage-snapshot.timer
 systemctl list-timers potato-storage-snapshot.timer --no-pager
 ```
 
-使用新的无痕浏览器 profile 访问 `https://agent.example.com/admin`，分别验证管理员、普通正式用户和临时
-用户。HTTPS profile 的 `potato_admin_token` 必须为 `Secure=true`、`HttpOnly=true`、`SameSite=Strict`、
+使用新的无痕浏览器 profile 访问 `https://agent.example.com/admin`，验证管理员能访问，普通正式用户和未登录访客不能访问。HTTPS profile 的 `potato_admin_token` 必须为 `Secure=true`、`HttpOnly=true`、`SameSite=Strict`、
 `Path=/admin`；经 owner 批准的显式 HTTP profile 只将 `Secure` 改为 `false`。不要复制、截图或输出 Cookie
 值。当反向代理不在 loopback 上时，只把实际代理网段写入站点 drop-in 的
 `INTERFACE_ADMIN_TRUSTED_PROXIES`；不得使用无限制的公网网段，否则登录限流的客户端 IP 边界会失效。
@@ -2571,9 +2513,7 @@ POTATO_DASHBOARD_BROWSER_TESTS=1 POTATO_NAVIGATION_BROWSER_TESTS=1 \
 - Potato Agent 更新直接读取 `interface/static/lite/update-notes.json`，保持单一数据源；修改其版本会影响 Lite
   现有更新提示，不能为 Dashboard 另造一份。两类更新独立加载，某类失败只影响该栏；它们与 PubMed
   Daily Updates worker 无依赖关系。
-- 页面已移除公共资源区，也不再请求 `/api/dashboard/resources`，无需为 Dashboard 单独部署基因组、基因或
-  表达数据库。该 API 仍保留，各资源独立返回可用状态并缓存五分钟。页面不单独展示 `Cache write`，但 API 和
-  总量仍保留缓存写入计数，验收求和时不得忽略。
+- 验收用量总数时计入 API 返回的缓存写入量。
 
 ## 升级已有部署
 
@@ -2592,7 +2532,7 @@ POTATO_DASHBOARD_BROWSER_TESTS=1 POTATO_NAVIGATION_BROWSER_TESTS=1 \
 因长期遗留备份而绕过应用内的数据保留和失效规则。
 
 如果 mapping、任一 Interface DB 或其 WAL/SHM 仍在 `/srv/potato_agent`，或者新旧位置同时存在状态，这属于
-单独的旧状态迁移，不得与 Lite release 切换合并执行。本 README 不提供危险的文件复制捷径：迁移必须在
+单独的旧状态迁移。应在
 维护窗口记录原 active 服务、确认所有写入方已停止，使用 SQLite backup API 先生成并校验完整私有 staging，
 再把 mapping 和全部数据库作为一个受控事务发布；任何失败都必须撤销新路径/drop-in 并恢复原 active 集合。
 完成迁移、Web 验收和独立回滚验证后，才能继续下面的 Lite cutover。
@@ -2600,484 +2540,17 @@ POTATO_DASHBOARD_BROWSER_TESTS=1 POTATO_NAVIGATION_BROWSER_TESTS=1 \
 不要对已有生产重复“全新部署”中的 `rsync --delete`，也不要直接把 dirty checkout 覆盖到
 `/srv/potato_agent`。
 
-### 1. 一次性安全升级
+### 1. 核对升级前提
 
-本小节保留系统凭据隔离和状态边界的维护步骤。模型目录、随机 token 和会话 ID 迁移必须先在过渡版本上
-完成，再使用当前代码执行 cutover。当前版本不包含旧模型迁移命令，普通模型更新也不需要重新生成
-proxy token、session secret 或目录签名密钥。参见 [6.9 节](#model-catalog-migration)。
+- 在维护窗口前核对第 6.9 节模型目录、各账号随机 proxy token、两个服务身份、systemd credentials 和固定 privileged helper。旧站点尚未完成凭据隔离或 schema 迁移时，使用对应版本的迁移手册，并先备份映射、凭据、模型目录、用户配置和相关数据库。[旧站点迁移步骤](docs/YNNU_MODEL_UPGRADE.md)
+- 保留现有 session secret，只有明确轮换时才更换。若旧凭据曾暴露，按该站点的凭据撤销与轮换流程处理。升级前确认站点能从独立备份恢复归档正文和分享快照，第 6.6 节列出了 cutover 备份的范围。
+- 已启用网页隔离且只升级浏览器连接或 DNS 修复的站点，按第 6.8 节更新外部文件、回收浏览器实例并完成网页验收。首次启用隔离还需要更新映射、Interface 和用户网关。
 
-从旧的明文 secret、可预测 proxy token 或共享 proxy 身份升级时，必须先按 6.1 至 6.4、6.6 小节准备好
-inactive release 和全新的 root-owned `CODE_SOURCE`，但暂时不要运行 cutover。以下步骤在同一个维护窗口内
-完成。确认当前配置的 public origin 健康后立即让入口进入维护模式，并保持到随机 token 迁移和全部验收结束；
-本机 loopback 健康检查仍需可用。默认生产入口必须是 HTTPS；只有已按“安装 systemd service”小节配置并由
-owner 批准的隔离测试服务器，才可在维护窗口继续使用显式 HTTP profile。
-
-首次从不认识 `INTERFACE_ALLOW_INSECURE_HTTP` 的旧版本升级时，不得在 cutover 前创建
-`90-site-insecure-http.conf`。先保持旧的 loopback + Secure profile 完成代码切换并验证新 Interface 能启动，
-再安装 HTTP drop-in 和重启；这样切换失败时不会把旧代码恢复到它无法识别的 Cookie 配置。已经运行支持该
-开关的版本后，后续 cutover 会保留并验证现有 HTTP drop-in。
-
-先确认 public origin、独立备份和 mapping 边界。正式生产使用 HTTPS 示例；已经启用显式 HTTP profile 的
-版本将其替换为 `http://<server-address>:3000`。首次引入该 profile 时，cutover 前只检查
-`http://127.0.0.1:3000/health`，安装 HTTP drop-in 后再检查实际 public origin：
-
-```bash
-PUBLIC_ORIGIN=https://agent.example.com
-curl -fsS "$PUBLIC_ORIGIN/health" >/dev/null
-
-CODE_SOURCE=/root/potato-agent-code-source
-MAPPING=/var/lib/potato-agent/config/users_mapping.yaml
-AUTH_DB=/var/lib/potato-agent/data/interface.db
-test -f "$CODE_SOURCE/interface/app.py"
-test -f "$MAPPING"
-test -f "$AUTH_DB"
-
-PYTHONPATH="$CODE_SOURCE" \
-POTATO_AGENT_MAPPING_PATH="$MAPPING" \
-/opt/interface-env/bin/python - "$MAPPING" <<'PY'
-import pathlib
-import sys
-
-import yaml
-
-from interface.mapping import (
-    build_targets_from_config,
-    ensure_model_proxy_tokens,
-    ensure_unique_user_api_keys,
-)
-
-path = pathlib.Path(sys.argv[1])
-config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-expected = len(config.get("users") or [])
-rotated_tokens = ensure_model_proxy_tokens(config)
-rotated_api_keys = ensure_unique_user_api_keys(config)
-targets = build_targets_from_config(config, resolve_env=False)
-if not targets or len(targets) != expected:
-    raise SystemExit("mapping contains an invalid or unresolved user entry")
-print(
-    f"validated mapped users: {len(targets)}; "
-    f"credentials requiring migration: {rotated_tokens + rotated_api_keys}"
-)
-PY
-
-/opt/interface-env/bin/python - "$AUTH_DB" <<'PY'
-import sqlite3
-import sys
-
-with sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True) as conn:
-    conflicts = conn.execute(
-        "select mapping_username, count(*) from users "
-        "where trim(mapping_username) <> '' group by mapping_username having count(*) > 1"
-    ).fetchall()
-if conflicts:
-    raise SystemExit(f"duplicate auth mapping_username rows: {len(conflicts)}")
-print("auth mapping usernames are unique")
-PY
-```
-
-该预检只在内存副本中临时生成缺失/重复 proxy token 和旧共享/占位 per-user API key，不写回 mapping；因此
-允许第二阶段可迁移的 legacy credential，但仍拒绝多个用户共享 username、非空 email、Linux 用户、home、
-`HERMES_HOME`、workdir、`state.db`、systemd service、`(host, port)` endpoint、已是独立值的 per-user API key
-或 model proxy token。任何资源冲突都必须先人工核对并修正，不能让脚本猜测聊天记录应归属哪个账号。
-下面的私有状态检查在 cutover 前运行一次，并在随机 token 迁移后再运行一次；它不读取或输出
-`processes.json` 内容，只验证 owner/type 并把已有文件收紧为 `0600`：
-
-```bash
-PYTHONPATH="$CODE_SOURCE" \
-/opt/interface-env/bin/python - "$MAPPING" <<'PY'
-import os
-import pathlib
-import pwd
-import stat
-import sys
-
-import yaml
-
-from interface.mapping import (
-    build_targets_from_config,
-    ensure_model_proxy_tokens,
-    ensure_unique_user_api_keys,
-)
-
-checked = 0
-fixed = 0
-mapping_path = pathlib.Path(sys.argv[1])
-config = yaml.safe_load(mapping_path.read_text(encoding="utf-8")) or {}
-ensure_model_proxy_tokens(config)
-ensure_unique_user_api_keys(config)
-for target in build_targets_from_config(config, resolve_env=False):
-    path = target.hermes_home / "processes.json"
-    try:
-        fd = os.open(
-            path,
-            os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW,
-        )
-    except FileNotFoundError:
-        continue
-    try:
-        info = os.fstat(fd)
-        account = pwd.getpwnam(target.linux_user)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != account.pw_uid:
-            raise SystemExit("unsafe processes.json type or owner")
-        checked += 1
-        if stat.S_IMODE(info.st_mode) != 0o600:
-            os.fchmod(fd, 0o600)
-            fixed += 1
-    finally:
-        os.close(fd)
-print(f"checked processes.json files: {checked}; modes repaired: {fixed}")
-PY
-```
-
-在旧 Interface 进程仍运行时，无回显地把当前 Resend key 写入 systemd credential。该步骤保留原 key，
-不会轮换它，也不会把值打印到终端。若 credential 已在此前成功创建，不要覆盖；先确认这是同一次迁移留下的
-文件再继续：
-
-旧部署把 Resend key 放在 systemd `Environment=` 中，而现网 `systemctl show ... Environment` 对本机普通用户
-可读，因此该 key 已经处于可获取的暴露面。按当前决定保留原 key 只能停止后续暴露，不能证明历史上无人复制；
-若 Resend 出现滥发、异常调用或其它可疑活动，应立即在 Resend 控制台轮换，再无回显更新 credential。
-
-```bash
-install -d -o root -g root -m 0700 /etc/potato-agent/credentials
-RESEND_CREDENTIAL=/etc/potato-agent/credentials/resend-api-key
-test ! -e "$RESEND_CREDENTIAL"
-INTERFACE_PID=$(systemctl show potato-interface.service --property=MainPID --value)
-test "$INTERFACE_PID" -gt 0
-python3 - "$INTERFACE_PID" "$RESEND_CREDENTIAL" <<'PY'
-import os
-import pathlib
-import sys
-
-pid, destination = sys.argv[1:]
-entries = pathlib.Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
-prefix = b"INTERFACE_RESEND_API_KEY="
-values = [entry[len(prefix):] for entry in entries if entry.startswith(prefix)]
-if len(values) != 1 or not values[0]:
-    raise SystemExit("running Interface process does not contain exactly one Resend key")
-fd = os.open(
-    destination,
-    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-    0o600,
-)
-try:
-    os.write(fd, values[0])
-finally:
-    os.close(fd)
-PY
-chown root:root "$RESEND_CREDENTIAL"
-chmod 0600 "$RESEND_CREDENTIAL"
-```
-
-若旧服务已经不在运行，必须从现有 root-only secret source 直接写入上述 credential，不能通过终端回显、
-命令参数或临时 world-readable 文件中转。随后生成一个新的 session secret；这次轮换会在新版 Interface
-启动后注销所有现有浏览器会话，用户需要重新登录：
-
-```bash
-SESSION_CREDENTIAL=/etc/potato-agent/credentials/interface-session-secret
-test ! -e "$SESSION_CREDENTIAL"
-python3 - "$SESSION_CREDENTIAL" <<'PY'
-import os
-import secrets
-import sys
-
-fd = os.open(
-    sys.argv[1],
-    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-    0o600,
-)
-try:
-    os.write(fd, secrets.token_urlsafe(48).encode("ascii"))
-finally:
-    os.close(fd)
-PY
-chown root:root "$SESSION_CREDENTIAL"
-chmod 0600 "$SESSION_CREDENTIAL"
-test "$(stat -c '%U:%G:%a' /etc/potato-agent/credentials)" = 'root:root:700'
-test "$(stat -c '%U:%G:%a' "$SESSION_CREDENTIAL")" = 'root:root:600'
-test "$(stat -c '%U:%G:%a' "$RESEND_CREDENTIAL")" = 'root:root:600'
-```
-
-这里的 `0600` 是 `/etc/potato-agent/credentials` 中持久化源文件的边界。systemd 会在服务的私有、只读
-`$CREDENTIALS_DIRECTORY` 中以 `0550` 目录和 `0440` 文件呈现 `LoadCredential=` 内容；新版 loader 会验证
-该目录无 symlink、由 root 或服务用户拥有、group 不可写且 other 无权限，并仅在这个边界内接受 credential
-文件的 group-read 位。普通 `INTERFACE_*_FILE` 路径仍必须没有任何 group/other 权限。
-
-创建独立 proxy 身份和状态目录，并只调整现有 `model_proxy.yaml` 的读取边界。此时不要运行
-任何凭据轮换命令；mapping、用户配置和 proxy 必须继续使用已经验证的随机 token：
-
-```bash
-groupadd --system potato-model-proxy 2>/dev/null || true
-useradd --system --gid potato-model-proxy --groups potato-interface \
-  --home-dir /nonexistent --shell /usr/sbin/nologin \
-  potato-model-proxy 2>/dev/null || true
-usermod -a -G potato-interface potato-model-proxy
-install -d -o potato-model-proxy -g potato-model-proxy -m 0700 \
-  /var/lib/potato-agent/model-proxy
-chown root:potato-model-proxy /var/lib/potato-agent/config/model_proxy.yaml
-chmod 0640 /var/lib/potato-agent/config/model_proxy.yaml
-test "$(stat -c '%U:%G:%a' /var/lib/potato-agent/config/model_proxy.yaml)" = \
-  'root:potato-model-proxy:640'
-test "$(stat -c '%U:%G:%a' /var/lib/potato-agent/model-proxy)" = \
-  'potato-model-proxy:potato-model-proxy:700'
-```
-
-不要提前覆盖或 reload 两个主 unit；cutover 会在停服后备份旧主 unit，再从 `CODE_SOURCE` 安装新版本，失败时
-自动恢复。先检查历史 Interface drop-in：如果使用 `EnvironmentFile=`，把仍需保留的非敏感值改写到普通
-`Environment=` drop-in；direct session/Resend assignment 会由 cutover 在 root-only 备份后删除。下面只打印
-相关文件名，不打印 secret 值：
-
-```bash
-grep -RIlE \
-  '^[[:space:]]*(EnvironmentFile[[:space:]]*=|Environment[[:space:]]*=[[:space:]]*"?INTERFACE_(SESSION_SECRET|RESEND_API_KEY)=)' \
-  /etc/systemd/system/potato-interface.service.d 2>/dev/null || true
-```
-
-为 cutover 后的第二阶段另建 root-only 状态备份。它保存 live mapping、proxy 配置以及每个 mapped 用户的
-`config.yaml`/`.env`，但不读取或复制聊天数据库。保留输出的 `SECURITY_BACKUP` 路径：
-
-```bash
-SECURITY_BACKUP=/var/backups/potato-agent/security-migration/$(date -u +%Y%m%dT%H%M%SZ)
-install -d -o root -g root -m 0700 "$SECURITY_BACKUP/users"
-install -o root -g root -m 0600 "$MAPPING" "$SECURITY_BACKUP/users_mapping.yaml"
-install -o root -g root -m 0600 \
-  /var/lib/potato-agent/config/model_proxy.yaml \
-  "$SECURITY_BACKUP/model_proxy.yaml"
-
-PYTHONPATH="$CODE_SOURCE" \
-/opt/interface-env/bin/python - "$MAPPING" "$SECURITY_BACKUP" <<'PY'
-import json
-import os
-import pathlib
-import sys
-
-from interface.mapping import MappingStore
-from interface.user_private_files import read_user_private_text
-
-mapping_path = pathlib.Path(sys.argv[1])
-backup = pathlib.Path(sys.argv[2])
-manifest = []
-targets = MappingStore(mapping_path).load_targets()
-for index, target_user in enumerate(targets):
-    destination = backup / "users" / f"{index:04d}"
-    destination.mkdir(mode=0o700)
-    sources = {}
-    for name in ("config.yaml", ".env"):
-        source = target_user.hermes_home / name
-        value = read_user_private_text(target_user, source)
-        if value is None:
-            continue
-        target_path = destination / name
-        fd = os.open(
-            target_path,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o600,
-        )
-        try:
-            os.write(fd, value.encode("utf-8"))
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        sources[name] = str(source)
-    manifest.append({"index": index, "files": sources})
-manifest_path = backup / "user-files.json"
-manifest_path.write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
-os.chown(manifest_path, 0, 0)
-os.chmod(manifest_path, 0o600)
-print(f"backed up mapped runtime configs: {len(manifest)}")
-PY
-```
-
-cutover 会在第一次启动新 Interface 前把 `archive.db` 放入 `sensitive-state/` 并校验，未生成
-`sensitive-state.complete` 就中止。新版启动时会立即清理归档时间超过 30 天的正文和旧运行记录，之后每天继续
-清理；这是有意的数据最小化，不能从 live DB 撤销。
-
-现在按 6.6 小节运行 cutover。脚本会记录原 active 集合后统一停止 Interface、proxy 和 Hermes，使用
-`migrate_model_proxy_usage.py` 从 `interface.db` 幂等迁移 usage/quota 到专用 `usage.db`，再生成数据库和模型代理
-配置备份、采集状态指纹、切换代码、备份并安装两个主 unit，清理旧 secret、`EnvironmentFile=` 和归档保留期
-drop-in 后启动服务。
-新版主 unit 会强制使用 99999 天在线会话归档阈值和 30 天归档正文保留，旧 drop-in 中的归档阈值
-覆盖不会延续。迁移只复制
-usage/quota 表，不复制认证数据或聊天记录。不要在 cutover 前手工运行迁移，否则无法得到维护窗口停写后的
-完整快照。
-
-cutover 报错时会自动恢复旧 code、两个主 unit、Interface drop-in、symlink 和原 active 服务。
-cutover 不轮换已有随机 token，也不转换模型目录。若旧 key 曾暴露，应在部署当前版本前于上游轮换并完成
-过渡版本的凭据迁移；当前版本的 key 更新只在受保护目录中进行。以下可检查并修复用户文件中的残留 key：
-
-```bash
-PYTHONPATH=/srv/potato_agent \
-/opt/interface-env/bin/python /srv/potato_agent/cleanup_hermes_user_keys.py \
-  --mapping "$MAPPING" --dry-run
-PYTHONPATH=/srv/potato_agent \
-/opt/interface-env/bin/python /srv/potato_agent/cleanup_hermes_user_keys.py \
-  --mapping "$MAPPING"
-
-test "$(stat -c '%U:%G:%a' /var/lib/potato-agent/model-proxy/usage.db)" = \
-  'potato-model-proxy:potato-model-proxy:600'
-test "$(stat -c '%U:%G:%a' /var/lib/potato-agent/config/model_proxy.yaml)" = \
-  'root:potato-model-proxy:640'
-test ! -e /srv/potato_agent/configure_hermes_model.py
-test ! -e /srv/potato_agent/interface/test_configure_hermes_model.py
-systemctl enable potato-interface.service potato-model-proxy.service
-systemctl is-active --quiet potato-model-proxy.service
-systemctl is-active --quiet potato-interface.service
-```
-
-`cleanup_hermes_user_keys.py --dry-run` 中 `config_api_key=True` 不能单独判定泄露：新版合法的随机 proxy token
-本身就位于 `model.api_key`。必须再运行下面的结构化验收，要求该字段恰好等于用户 mapping 中的
-`model_proxy_token`，其它 profile-managed `api_key` 占位只能为空，并要求 `.env` 完全不含
-`OPENAI_API_KEY`。探针通过用户私有文件 reader 读取，只报告用户名和路径，不打印配置值或 key：
-
-```bash
-PYTHONPATH=/srv/potato_agent \
-/opt/interface-env/bin/python - "$MAPPING" <<'PY'
-import pathlib
-import sys
-
-import yaml
-
-from interface.mapping import MappingStore
-from interface.user_private_files import read_user_private_text
-
-
-def api_key_values(value, path=(), ancestors=frozenset()):
-    if isinstance(value, (dict, list)):
-        identity = id(value)
-        if identity in ancestors:
-            yield (*path, "<recursive>"), "<recursive>"
-            return
-        ancestors = ancestors | {identity}
-    if isinstance(value, dict):
-        for key, child in value.items():
-            child_path = (*path, str(key))
-            if str(key) == "api_key":
-                yield child_path, child
-            yield from api_key_values(child, child_path, ancestors)
-    elif isinstance(value, list):
-        for index, child in enumerate(value):
-            yield from api_key_values(child, (*path, str(index)), ancestors)
-
-
-mapping_path = pathlib.Path(sys.argv[1]).resolve()
-violations = []
-targets = MappingStore(mapping_path).load_targets()
-for target in targets:
-    config_path = target.hermes_home / "config.yaml"
-    env_path = target.hermes_home / ".env"
-    config_text = read_user_private_text(target, config_path)
-    env_text = read_user_private_text(target, env_path)
-    try:
-        config = yaml.safe_load(config_text or "") or {}
-    except Exception:
-        violations.append(f"{target.username}: invalid {config_path}")
-        continue
-    model = config.get("model") if isinstance(config, dict) else None
-    if not isinstance(model, dict) or str(model.get("api_key") or "").strip() != target.model_proxy_token:
-        violations.append(f"{target.username}: wrong proxy token in {config_path}")
-    unexpected = [
-        path
-        for path, value in api_key_values(config)
-        if path != ("model", "api_key") and str(value or "").strip()
-    ]
-    if unexpected:
-        violations.append(f"{target.username}: extra nonempty api_key in {config_path}")
-    if "OPENAI_API_KEY" in (env_text or ""):
-        violations.append(f"{target.username}: legacy key name in {env_path}")
-if violations:
-    raise SystemExit("user model credential validation failed:\n" + "\n".join(violations))
-print(f"validated user model credentials: {len(targets)}")
-PY
-```
-
-存在 fallback 时必须在同一次调用中增加 `--fallback-api-key-file` 指向它的新私有 key 文件；每个额外 model
-option 也必须通过 `--option 'id=...,model=...,base_url=...,api_key_file=/run/private-file'` 提供新 key。先审查
-`model_proxy.yaml.models`，确保没有任何 route 默默保留旧 key。`--apply-to-users` 是首次随机 token 迁移的
-必需步骤。
-
-完成一个经过 proxy 的真实模型请求并确认所有 route 可用后，立即在上游供应商撤销旧 primary、fallback 和
-option key。临时复用旧 key 只能用于受控过渡，不算完成本次安全修复。新 key 自动化输入只能使用
-root-readable 文件或已打开 FD。
-
-进入第二阶段后，cutover 不再提供自动回滚：若命令中断，
-应优先修正原因并继续 roll forward；若必须回退，必须同时使用 `SECURITY_BACKUP` 恢复 mapping、
-`model_proxy.yaml` 和全部用户配置，并使用 cutover backup 恢复旧 code、两个主 unit、drop-in 与 symlink。只恢复
-其中一组会让新旧 token 不匹配，不能启动对外服务。
-
-cutover 的代码/unit 自动回滚也不能撤销新版 Interface 首次启动时已经执行的 30 天归档清理，因此独立的
-`archive.db` 备份是回退前提。`SECURITY_BACKUP` 含真实模型 key 和用户 runtime 凭据，必须始终保持
-`root:root 0700/0600`，不得同步到代码仓库；过了明确的回滚保留期后按站点 secret 备份策略处置。
-cutover backup 中的旧主 unit/drop-in 也可能包含仍有效的 Resend key，必须按同一 secret 备份等级保护和清理。
-
-旧版本可能在共享 `/tmp` 留下命令脚本、结果、会话目录，以及顶层的 snapshot shell/cwd 文件。新版私有
-`TMPDIR` 不会自动清理这些历史文件。完成 cutover 后先只列出 metadata，不读取或输出内容：
-
-```bash
-find /tmp -xdev -mindepth 1 -maxdepth 1 -type d \
-  \( -name 'hermes-runtime-*' -o -name 'hermes-background-*' -o \
-     -name 'hermes-results' -o -name 'hermes-command-*' -o \
-     -name 'hermes_rpc' \) \
-  -printf '%M %u:%g %TY-%Tm-%TdT%TH:%TM:%TS %p\n'
-
-find /tmp -xdev -mindepth 1 -maxdepth 1 -type f \
-  \( -name 'hermes-snap-*.sh' -o -name 'hermes-cwd-*.txt' \) \
-  -printf '%M %u:%g %s %TY-%Tm-%TdT%TH:%TM:%TS %p\n'
-```
-
-目录逐个用 `lsof +D <reviewed-directory>` 检查；顶层文件逐个用 `lsof -- <reviewed-file>` 检查。对每个已经
-人工核对的路径先执行下面的边界检查；若仍被使用，顶层文件至少立即收紧为 `0600`，目录和目录下的普通文件
-分别收紧为 `0700`/`0600`，待不再使用后再按完整路径删除。若 `lsof` 已确认无进程使用，可以直接删除。
-不要 `cat` 文件，也不要把未审查的递归通配符交给删除命令：
-
-```bash
-REVIEWED_TMP_FILE=/tmp/hermes-snap-REPLACE_WITH_REVIEWED_NAME.sh
-case "$REVIEWED_TMP_FILE" in
-  /tmp/hermes-snap-*.sh|/tmp/hermes-cwd-*.txt) ;;
-  *) echo 'refusing unexpected tmp path' >&2; exit 2 ;;
-esac
-test -f "$REVIEWED_TMP_FILE"
-test ! -L "$REVIEWED_TMP_FILE"
-lsof -- "$REVIEWED_TMP_FILE"
-chmod 0600 -- "$REVIEWED_TMP_FILE"
-# 仅当上一条 lsof 已确认无进程使用时：
-rm -f -- "$REVIEWED_TMP_FILE"
-```
-
-目录必须使用另一个变量逐个处理，不能把文件模板中的 `0600` 直接套在目录上。下面的 special-entry 检查必须
-没有输出；出现 symlink、socket、设备或其它非普通项时先人工核对，不能继续递归改权限或删除。`rm -rf` 只允许
-使用已经通过 `case`、类型、symlink、special-entry 和 `lsof` 检查的这个精确路径：
-
-```bash
-REVIEWED_TMP_DIR=/tmp/hermes-results
-case "$REVIEWED_TMP_DIR" in
-  /tmp/hermes-runtime-*|/tmp/hermes-background-*|/tmp/hermes-results|\
-  /tmp/hermes-command-*|/tmp/hermes_rpc) ;;
-  *) echo 'refusing unexpected tmp directory' >&2; exit 2 ;;
-esac
-test -d "$REVIEWED_TMP_DIR"
-test ! -L "$REVIEWED_TMP_DIR"
-if find "$REVIEWED_TMP_DIR" -xdev -mindepth 1 \
-  ! -type d ! -type f -print -quit | grep -q .; then
-  find "$REVIEWED_TMP_DIR" -xdev -mindepth 1 \
-    ! -type d ! -type f -printf 'special-entry %y %p\n'
-  echo 'refusing tmp directory with special entries' >&2
-  exit 2
-fi
-lsof +D "$REVIEWED_TMP_DIR"
-find "$REVIEWED_TMP_DIR" -xdev -type d -exec chmod 0700 -- {} +
-find "$REVIEWED_TMP_DIR" -xdev -type f -exec chmod 0600 -- {} +
-# 仅当 special-entry 没有输出且 lsof 已确认无进程使用时：
-rm -rf -- "$REVIEWED_TMP_DIR"
-```
-
-处理后重新运行两个顶层 `find`；已保留的文件必须显示 `-rw-------`，已保留目录必须显示 `drwx------`，其下
-普通文件也必须为 `0600`。用另一个普通 mapped 用户分别执行 `test ! -r <reviewed-file>` 和
-`test ! -x <reviewed-directory>`；发现任何 `0644`、`0755` 或跨用户可读/可遍历项都不能结束维护模式。
-
-#### 宿主 `/proc` 隔离（部署时必做）
+#### 宿主进程可见性
 
 普通登录用户在默认 procfs 上可以读取其它 UID 的部分进程 metadata 和 argv。每用户 systemd unit 中的
 `ProtectProc=invisible`/`ProcSubset=pid` 只改变该 unit 自己看到的 mount namespace，不能保护普通用户从宿主
-shell 访问 `/proc`。新部署和本次安全升级都必须在维护窗口验证并持久化宿主 `hidepid=2`；先备份并记录现状：
+shell 访问 `/proc`。“安全边界”的第 12 项使用宿主 `hidepid=2` 保护跨 UID 的进程信息，这也适用于 SSH。先用 `findmnt -no OPTIONS /proc` 核对目标主机。仅在部署这项宿主策略的维护窗口执行下面的挂载变更。第 6.8 节的网页浏览器修复无需重新挂载宿主 `/proc`。
 
 ```bash
 PROC_BACKUP=/var/backups/potato-agent/proc-hardening/$(date -u +%Y%m%dT%H%M%SZ)
@@ -3108,10 +2581,13 @@ mount -o "remount,rw,$PROC_MOUNT_OPTIONS" /proc
 findmnt -no OPTIONS /proc | tr ',' '\n' | grep -Eq '^hidepid=(2|invisible)$'
 systemctl is-active --quiet potato-model-proxy.service
 systemctl is-active --quiet potato-interface.service
-INTERFACE_HEALTH_HOST=$(systemctl show potato-interface.service --property=Environment --value |
+INTERFACE_BIND_HOSTS=$(systemctl show potato-interface.service --property=Environment --value |
   tr ' ' '\n' | sed -n 's/^INTERFACE_BIND_HOST=//p')
-test -n "$INTERFACE_HEALTH_HOST"
-curl -fsS "http://$INTERFACE_HEALTH_HOST:3000/health" >/dev/null
+test -n "$INTERFACE_BIND_HOSTS"
+IFS=',' read -r -a INTERFACE_HEALTH_HOSTS <<<"$INTERFACE_BIND_HOSTS"
+for host in "${INTERFACE_HEALTH_HOSTS[@]}"; do
+  curl -fsS "http://$host:3000/health" >/dev/null || exit 1
+done
 ```
 
 部分 util-linux 版本会把数值 `hidepid=2` 规范化显示为等价的 `hidepid=invisible`；上面的验收同时接受两种
@@ -3133,13 +2609,7 @@ proc /proc proc nosuid,nodev,noexec,hidepid=2 0 0
 
 保存后运行 `findmnt --verify --verbose`，并在受控重启后再次确认 `/proc` options 和上述服务。若临时或重启
 验收失败，保持公网维护模式，先用 `$PROC_BACKUP/fstab` 恢复 `/etc/fstab`，再按记录的原 options remount；
-标准原配置可这样即时撤销，随后复测受影响服务：
-
-```bash
-cp -a "$PROC_BACKUP/fstab" /etc/fstab
-mount -o remount,rw,nosuid,nodev,noexec,hidepid=0 /proc
-findmnt -no SOURCE,FSTYPE,OPTIONS /proc
-```
+以 `$PROC_BACKUP/proc-before.txt` 的实测值为准，复核原有 `hidepid`、`gid` 和其他挂载选项。恢复后用 `findmnt -no SOURCE,FSTYPE,OPTIONS /proc` 比对，再复测依赖进程可见性的服务。
 
 最后选择两个不同的普通 mapped Linux 用户，并让被测目标 service 保持运行。下面的检查不得读取或打印文件
 内容；`hidepid=2` 下其它 UID 的进程目录应不可见，而用户自己的 `/proc/self` 仍可读：
@@ -3147,7 +2617,7 @@ findmnt -no SOURCE,FSTYPE,OPTIONS /proc
 ```bash
 ORDINARY_USER=hmx_alice
 OTHER_USER_SERVICE=hermes-bob.service
-test "$ORDINARY_USER" != jiayuxin
+test "$(id -u "$ORDINARY_USER")" -ne 0
 OTHER_USER_PID=$(systemctl show "$OTHER_USER_SERVICE" --property=MainPID --value)
 INTERFACE_PID=$(systemctl show potato-interface.service --property=MainPID --value)
 test "$OTHER_USER_PID" -gt 1
@@ -3159,10 +2629,7 @@ sudo -u "$ORDINARY_USER" test ! -r "/proc/$INTERFACE_PID/environ"
 sudo -u "$ORDINARY_USER" sh -c 'test -r /proc/self/cmdline'
 ```
 
-新版每用户 unit 设置私有 `TMPDIR` 和 `UMask=0077`，并在每次启动前以目标用户身份创建/收紧 `0700` 临时目录，
-不再把这些敏感运行时文件写入共享 `/tmp`。最后执行
-6.7 小节和“验证”章节中的普通用户权限复测，并从当前配置的 public origin 重新登录；正式生产必须使用
-HTTPS，旧 Cookie 应全部失效。
+每用户 unit 使用私有 `TMPDIR` 和 `UMask=0077`。完成第 6.7 节的运行时核对、第 6.8 节的网页任务验收及“验证”章节的普通用户复测。
 
 ### 2. 构建、安装并切换 Lite release
 
@@ -3183,7 +2650,7 @@ skills 和 unit，范围大于 release 切换。
 ### 3. 仅刷新每用户 unit 模板
 
 如果 release 和用户 runtime 文件都不变，只需要刷新 unit 模板，先只读检查渲染差异，再显式应用。下面的
-数量必须在每次操作时从受保护 mapping 动态读取并人工核对，README 不保存固定值：
+数量应在每次操作时从受保护的 mapping 读取。`--require-existing-set` 会核对 unit 目录下所有 `hermes-*.service`。若同前缀还有独立基准服务，预检会报告 unmapped；这时先核对完整清单，另行按映射定向发布，保留独立服务。
 
 ```bash
 MAPPING=/var/lib/potato-agent/config/users_mapping.yaml
@@ -3209,8 +2676,7 @@ POTATO_AGENT_MAPPING_PATH="$MAPPING" \
 备份旧 unit、执行原子逐文件替换并 reload systemd，但不会重启服务，也不会读写用户 home、Hermes config、
 session、数据库或 skills。应用后只在维护窗口重启需要加载新 unit 且原本在线的服务。
 
-Hermes 0.16.0 gateway 默认使用 180 秒 drain；生成的 unit 应为 `TimeoutStopSec=210`。如果 mapping 中覆盖
-`restart_drain_timeout`，则应为覆盖值加 30 秒。
+默认 `TimeoutStopSec` 为 `restart_drain_timeout + 30` 秒。映射显式设置 `hermes.service.timeout_stop_sec` 时使用指定值。
 
 ## 日常运维
 
@@ -3296,18 +2762,24 @@ sudo /opt/interface-env/bin/python -B /srv/potato_agent/configure_model_catalog.
 Interface 代码变更后运行 interface 测试：
 
 ```bash
-cd /srv/potato_agent
-/opt/interface-env/bin/python -m pytest interface/test_*.py
+# 在开发 checkout 根目录运行，测试解释器应包含 Interface 依赖、pytest 和 pytest-asyncio。
+: "${TEST_PYTHON:?set to the test environment Python}"
+(
+  set -eu
+  test_state=$(mktemp -d)
+  trap 'rm -rf -- "$test_state"' EXIT
+  POTATO_AGENT_STATE_DIR="$test_state" INTERFACE_AUTH_DB="$test_state/data/interface.db" \
+    POTATO_AGENT_LIFECYCLE_LOCK_DIR="$test_state/locks" "$TEST_PYTHON" -m pytest interface/test_*.py
+)
 ```
 
-Hermes Lite 源码、profile、manifest 或构建脚本变更后，还必须使用 6.1 小节的 `BUILD_PYTHON` 运行
-Lite 单测、packaging 测试、mock gateway E2E 和隔离 verifier：
+Hermes Lite 源码、profile、manifest 或构建脚本变更后，按第 6.3 节运行 Lite 单测、packaging 测试、网关端到端测试和隔离 verifier。
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 "$BUILD_PYTHON" -B -m pytest \
   -q -p no:cacheprovider -c /dev/null \
   hermes-lite/tests hermes-lite/tests_packaging
-PYTHONDONTWRITEBYTECODE=1 "$BUILD_PYTHON" -B -m pytest \
+HERMES_LITE_E2E_PYTHON="$BUILD_PYTHON" "$TEST_PYTHON" -B -m pytest \
   -q -p no:cacheprovider -c /dev/null \
   hermes-lite/tests_e2e/test_mock_provider_e2e.py
 PYTHONDONTWRITEBYTECODE=1 "$BUILD_PYTHON" -B \
@@ -3409,8 +2881,8 @@ if "token_sha256" not in columns or "token" in columns:
 PY
 ```
 
-最后用正式账号创建一条不含敏感信息的测试聊天和分享链接，再分别用另一个正式账号及 Quick Start 完成导入；确认
-未登录访问只能进入认证流程、两个导入会话都是独立副本、源聊天删除后尚未导入的链接失效。不要把测试 token、
+最后用正式账号创建一条不含敏感信息的测试聊天和分享链接，再用另一个正式账号完成导入；确认
+未登录访问只能进入认证流程、导入会话是独立副本、源聊天删除后尚未导入的链接失效。不要把测试 token、
 完整分享 URL 或正文写入命令、日志、截图和验收报告。
 
 真实邮件 smoke test 会产生外部邮件并占用全站每小时 20 次额度，只在 owner 批准后从浏览器提交一条可识别反馈。
@@ -3430,12 +2902,12 @@ sudo -u potato-interface test -r /srv/pan_genome/current/pan_genome.sqlite
 ```
 
 检查普通 Hermes 用户不能读取源码、Interface/proxy 状态、credentials 或另一个用户的聊天数据库。测试账号
-必须是实际 mapped 普通用户，不能使用管理员账号 `jiayuxin`；把两个占位值替换为两个不同用户的实际路径：
+应为实际的非特权映射账号。请将两个示例值替换为不同用户和实际存在的数据库路径，再做拒绝访问检查。
 
 ```bash
 ORDINARY_USER=hmx_alice
 OTHER_USER_STATE_DB=/home/hmx_bob/.hermes/state.db
-test "$ORDINARY_USER" != jiayuxin
+test "$(id -u "$ORDINARY_USER")" -ne 0
 sudo -u "$ORDINARY_USER" test ! -r /srv/potato_agent/interface/app.py
 sudo -u "$ORDINARY_USER" test ! -r /var/lib/potato-agent/config/users_mapping.yaml
 sudo -u "$ORDINARY_USER" test ! -r /var/lib/potato-agent/config/model_proxy.yaml
@@ -3462,7 +2934,7 @@ sudo -u potato-model-proxy test ! -r /var/lib/potato-agent/data/feedback.db
 都看不到或不能修改对方记录。Linux 文件权限检查不能替代这项应用层验收。
 
 最后确认真实上游地址、各 backend 的 API key、目录签名密钥及 Interface 凭据没有出现在 mapping、用户配置、
-unit 或进程 argv。探针兼容 schema v2 与旧格式，只在内存中比较，不打印配置值或用户 home 路径：
+unit 或进程 argv。探针使用当前 schema v2，只在内存中比较，不打印配置值或用户 home 路径：
 
 ```bash
 PYTHONPATH=/srv/potato_agent /opt/interface-env/bin/python - <<'PY'
@@ -3476,10 +2948,9 @@ try:
     proxy = load_model_proxy_config(proxy_path)
 except Exception:
     raise SystemExit("cannot read protected model configuration; values omitted") from None
-if proxy.get("schema_version") == 2:
-    entries = list((proxy.get("backends") or {}).values())
-else:
-    entries = proxy.get("models") or []
+if proxy.get("schema_version") != 2:
+    raise SystemExit("expected model catalog schema v2")
+entries = list(proxy["backends"].values())
 secrets = {
     str(model.get(field) or "").encode()
     for model in entries

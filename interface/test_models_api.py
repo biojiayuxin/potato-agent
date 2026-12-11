@@ -103,6 +103,11 @@ def _build_client_and_user(monkeypatch):
     )
     monkeypatch.setattr(
         interface_app_mod,
+        "get_auth_user_by_id",
+        lambda user_id: auth_db_mod.get_auth_user_by_id(user_id, db_path=auth_db_path),
+    )
+    monkeypatch.setattr(
+        interface_app_mod,
         "get_runtime_state",
         lambda user_id: runtime_state_mod.get_runtime_state(user_id, db_path=auth_db_path),
     )

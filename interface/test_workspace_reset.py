@@ -16,6 +16,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from interface.test_legacy_account_fixture import seed_legacy_temporary_user
 from interface import auth_db
 from interface import workspace_reset as reset
 from interface import workspace_reset_store as store
@@ -200,7 +201,7 @@ def test_blocked_reset_keeps_gate_across_connections(database):
 def test_reset_and_temporary_expiry_are_mutually_exclusive(database):
     from interface.runtime_state import claim_temporary_user_cleanup
     path, _ = database
-    user = auth_db.create_temporary_user(username='temporary', email='temporary@example.com', password='p',
+    user = seed_legacy_temporary_user(username='temporary', email='temporary@example.com', password='p',
                                          mapping_username='temporary', name='Temporary', db_path=path)
     with sqlite3.connect(path) as conn:
         conn.execute('UPDATE temporary_users SET created_at=1')

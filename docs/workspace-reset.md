@@ -47,7 +47,7 @@ Do not run multiple Interface workers or replicas sharing these workspaces.
 The existing restricted privileged helper performs the filesystem operations;
 no arbitrary client-supplied filesystem path is accepted.
 
-To test manually, use a newly registered or newly created Quick Start workspace.
+To test manually, use a newly registered formal account’s workspace.
 Upload a disposable file, create a chat, optionally start a task, and select
 Settings → Reset workspace. Cancel once to verify preservation, then type `RESET`
 and confirm. Verify that the new workspace is empty, can chat/upload/share again,

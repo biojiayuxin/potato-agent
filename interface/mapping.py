@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from interface.web_task_policy import isolation_enabled
 from interface.hermes_profile import (
     DEFAULT_ACTIVATION_RUNTIME_PROFILE_PATH,
     activation_runtime_profile_path,
@@ -88,6 +89,7 @@ class HermesTarget:
     browser_cdp_url: str = ""
     model_proxy_token: str = field(default_factory=generate_model_proxy_token)
     retention_identity_nonce: str = ""
+    web_task_isolation: bool = False
 
     @property
     def api_base_url(self) -> str:
@@ -348,6 +350,7 @@ def _build_target(config: dict[str, Any], raw_user: dict[str, Any]) -> HermesTar
         email=email,
         display_name=display_name,
         linux_user=linux_user,
+        web_task_isolation=isolation_enabled(hermes_cfg.get("web_task_isolation", False), username),
         home_dir=home_dir,
         hermes_home=hermes_home,
         workdir=workdir,

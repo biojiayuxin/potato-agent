@@ -42,6 +42,7 @@ def build_file_upload_worker_command(
     max_bytes: int,
     python_bin: str | None = None,
     use_runuser: bool = True,
+    isolated: bool = False,
 ) -> list[str]:
     command = [
         "env",
@@ -49,7 +50,7 @@ def build_file_upload_worker_command(
         f"HOME={home}",
         "PATH=/usr/local/bin:/usr/bin:/bin",
         "PYTHONUNBUFFERED=1",
-        python_bin or sys.executable,
+        python_bin or ("/usr/bin/python3" if isolated else sys.executable),
         "-I",
         "-c",
         _load_worker_source(),
@@ -65,7 +66,9 @@ def build_file_upload_worker_command(
         str(min(max(int(max_bytes), 0), HARD_MAX_UPLOAD_BYTES)),
     ]
     if use_runuser:
-        return ["runuser", "-u", linux_user, "--", *command]
+        from interface.web_task_policy import task_prefix
+
+        return ["runuser", "-u", linux_user, "--", *task_prefix(isolated), *command]
     return command
 
 

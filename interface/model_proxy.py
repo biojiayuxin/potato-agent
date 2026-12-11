@@ -7,6 +7,7 @@ import ipaddress
 import logging
 import math
 import os
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -18,7 +19,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from interface.mapping import DEFAULT_MAPPING_PATH, MappingStore
+from interface.mapping import DEFAULT_MAPPING_PATH, HermesTarget, MappingStore
 from interface.model_catalog import ModelCatalogError, public_catalog, resolve_route, validate_catalog
 from interface.model_proxy_config import (
     DEFAULT_MODEL_PROXY_CONFIG_PATH,
@@ -246,7 +247,7 @@ def _require_principal(request: Request) -> ProxyPrincipal:
         logger.error("Unable to load model proxy client configuration")
         raise HTTPException(status_code=503, detail="Model proxy is unavailable")
 
-    user_tokens: list[tuple[str, str]] = []
+    user_tokens: list[tuple[HermesTarget, str]] = []
     for target in targets:
         try:
             expected_token = local_model_proxy_token(
@@ -254,7 +255,7 @@ def _require_principal(request: Request) -> ProxyPrincipal:
             )
         except ModelProxyConfigError:
             continue
-        user_tokens.append((target.username, expected_token))
+        user_tokens.append((target, expected_token))
 
     service_token = _load_daily_updates_service_token()
     if service_token is not None and any(
@@ -275,9 +276,14 @@ def _require_principal(request: Request) -> ProxyPrincipal:
         raise HTTPException(status_code=503, detail="Model proxy is unavailable")
 
     matches = [
-        ProxyPrincipal(name=username)
-        for username, expected_token in user_tokens
+        ProxyPrincipal(name=target.username)
+        for target, expected_token in user_tokens
         if hmac.compare_digest(supplied_token, expected_token)
+        # The isolated proxy only sees mappings. Quick Start generated this pair.
+        and not (
+            re.fullmatch(r"temp_[0-9]+_[0-9a-f]{8}", target.username)
+            and target.email == f"{target.username}@temporary.potato-agent.local"
+        )
     ]
     if service_token is not None and hmac.compare_digest(
         supplied_token, service_token

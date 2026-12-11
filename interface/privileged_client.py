@@ -47,6 +47,7 @@ from interface.runtime_state import (
     runtime_sleep_claim_is_valid,
 )
 from interface.subprocess_env import interface_subprocess_env
+from interface.web_task_policy import task_prefix
 from interface.user_lifecycle_lock import MAINTENANCE_ERROR_CODE
 
 
@@ -65,6 +66,7 @@ def build_direct_tui_gateway_command(target: HermesTarget) -> list[str]:
     runtime_env = runtime_profile_environment(
         profile_path=target.runtime_profile_path,
         browser_cdp_url=target.browser_cdp_url,
+        web_task_isolation=target.web_task_isolation,
     )
     runtime_env_args = [
         f"HERMES_DISABLE_LAZY_INSTALLS={runtime_env['HERMES_DISABLE_LAZY_INSTALLS']}",
@@ -91,6 +93,7 @@ def build_direct_tui_gateway_command(target: HermesTarget) -> list[str]:
         "-u",
         target.linux_user,
         "--",
+        *task_prefix(target.web_task_isolation),
         "env",
         "-i",
         f"HOME={target.home_dir}",
@@ -469,6 +472,8 @@ class PrivilegedClient:
 
     def tui_gateway_command(self, target: HermesTarget) -> list[str]:
         if self._can_call_directly():
+            if target.web_task_isolation:
+                ensure_service_ready(target)
             ensure_user_runtime_temp_dir(target)
             return build_direct_tui_gateway_command(target)
         else:

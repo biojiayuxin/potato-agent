@@ -426,6 +426,7 @@ class TuiGatewayBridge:
         runtime_env = runtime_profile_environment(
             profile_path=self.target.runtime_profile_path,
             browser_cdp_url=self.target.browser_cdp_url,
+            web_task_isolation=self.target.web_task_isolation,
         )
         return interface_subprocess_env(
             {

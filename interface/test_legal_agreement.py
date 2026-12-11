@@ -81,7 +81,7 @@ def test_auth_consent_copy_is_concise_and_keeps_terms_links() -> None:
         'href="/user-agreement" target="_blank" rel="noopener noreferrer">'
         "Research Preview Terms and Privacy Notice</a>."
     )
-    assert html.count(consent_copy) == 3
+    assert html.count(consent_copy) == 2
     assert "Research preview risks" not in html
     assert "I am a researcher aged 18 or older and accept" not in html
 
@@ -396,44 +396,20 @@ def test_terms_upgrade_preserves_existing_session_and_requires_next_signin(
         client.close()
 
 
-def test_quick_start_rejects_missing_refused_and_stale_terms_without_provisioning(
+def test_removed_quick_start_endpoint_never_provisions(
     tmp_path, monkeypatch
 ) -> None:
     client, app_mod, auth_db, db_path, provision_calls = _load_app(
         tmp_path, monkeypatch
     )
     try:
-        requests = (
-            None,
-            {
-                "agreement_version": app_mod.CURRENT_AGREEMENT_VERSION,
-                "agreement_accepted": False,
-            },
-            {"agreement_version": "obsolete", "agreement_accepted": True},
-        )
-        for payload in requests:
-            response = (
-                client.post("/api/auth/temporary")
-                if payload is None
-                else client.post("/api/auth/temporary", json=payload)
-            )
-            assert response.status_code == 400
+        for payload in (None, _acceptance_payload(app_mod)):
+            response = client.post("/api/auth/temporary", json=payload)
+            assert response.status_code == 404
+        assert "/api/auth/temporary" not in app_mod.app.openapi()["paths"]
         assert provision_calls == []
         assert auth_db.list_users(db_path=db_path) == []
         assert app_mod.SESSION_COOKIE_NAME not in client.cookies
-
-        accepted = client.post(
-            "/api/auth/temporary", json=_acceptance_payload(app_mod)
-        )
-        assert accepted.status_code == 200
-        assert len(provision_calls) == 1
-        temporary_user = auth_db.list_users(db_path=db_path)[0]
-        evidence = auth_db.get_agreement_acceptance(
-            temporary_user.id,
-            app_mod.CURRENT_AGREEMENT_VERSION,
-            db_path=db_path,
-        )
-        assert evidence["source"] == "temporary"
     finally:
         client.close()
 
@@ -494,8 +470,9 @@ def test_lite_frontend_has_unchecked_accessible_agreement_controls() -> None:
 
     assert 'id="register-agreement-checkbox" type="checkbox"' in html
     assert 'id="signin-agreement-checkbox" type="checkbox"' in html
-    assert 'id="temporary-agreement-checkbox" type="checkbox"' in html
-    assert 'id="temporary-confirm-start" type="button" class="primary" disabled' in html
+    assert "Quick Start" not in html
+    assert "temporary-confirm" not in html
+    assert "/api/auth/temporary" not in app_js
     assert "agreement_accepted: true" in app_js
     assert "localStorage" not in "\n".join(
         line for line in app_js.splitlines() if "agreement" in line.lower()

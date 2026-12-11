@@ -4,12 +4,15 @@ import os
 import ipaddress
 import re
 from copy import deepcopy
+
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import yaml
+
+from interface.web_task_policy import BROWSER_CLIENT_DIR
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -212,6 +215,7 @@ def runtime_profile_environment(
     *,
     profile_path: str | Path | None = None,
     browser_cdp_url: str = "",
+    web_task_isolation: bool = False,
     bundled_skills_path: str | Path = DEFAULT_BUNDLED_SKILLS_PATH,
     optional_skills_path: str | Path = DEFAULT_OPTIONAL_SKILLS_PATH,
     agent_browser_bin_dir: str | Path = DEFAULT_AGENT_BROWSER_BIN_DIR,
@@ -226,11 +230,11 @@ def runtime_profile_environment(
         DISABLE_KANBAN_ENV: "1",
         TERMINAL_BACKEND_ENV: "local",
         BROWSER_ENGINE_ENV: "chrome",
-        BROWSER_CDP_URL_ENV: local_browser_cdp_url(browser_cdp_url),
+        BROWSER_CDP_URL_ENV: "" if web_task_isolation else local_browser_cdp_url(browser_cdp_url),
         CAMOFOX_URL_ENV: "",
         BUNDLED_SKILLS_ENV: str(bundled_skills_path),
         OPTIONAL_SKILLS_ENV: str(optional_skills_path),
-        AGENT_BROWSER_BIN_DIR_ENV: str(agent_browser_bin_dir),
+        AGENT_BROWSER_BIN_DIR_ENV: str(BROWSER_CLIENT_DIR if web_task_isolation else agent_browser_bin_dir),
         AGENT_BROWSER_EXECUTABLE_PATH_ENV: str(agent_browser_executable),
     }
     env[RUNTIME_PROFILE_PATH_ENV] = str(

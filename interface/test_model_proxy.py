@@ -110,6 +110,23 @@ def test_proxy_rejects_missing_or_invalid_token(monkeypatch, tmp_path) -> None:
     ).status_code == 401
 
 
+def test_proxy_refuses_legacy_quick_start_token(tmp_path, monkeypatch) -> None:
+    client, _ = _client(tmp_path, monkeypatch)
+    mapping_path = Path(os.environ["POTATO_AGENT_MAPPING_PATH"])
+    mapping = yaml.safe_load(mapping_path.read_text())
+    entry = mapping["users"][0]
+    entry["username"] = "temp_1234567890_0123abcd"
+    headers = {"Authorization": f"Bearer {entry['model_proxy_token']}"}
+    # A formal account can have a similar username.
+    mapping_path.write_text(yaml.safe_dump(mapping))
+    assert client.get("/v1/models", headers=headers).status_code == 200
+
+    entry["email"] = f"{entry['username']}@temporary.potato-agent.local"
+    mapping_path.write_text(yaml.safe_dump(mapping))
+    assert client.get("/v1/models", headers=headers).status_code == 401
+    assert client.post("/v1/chat/completions", headers=headers, json={}).status_code == 401
+
+
 def test_proxy_config_error_does_not_echo_yaml_or_key(monkeypatch, tmp_path) -> None:
     client, _ = _client(tmp_path, monkeypatch)
     proxy_path = Path(os.environ["POTATO_MODEL_PROXY_CONFIG_PATH"])

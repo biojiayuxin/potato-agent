@@ -61,6 +61,7 @@ from interface.runtime_state import (
     runtime_sleep_claim_is_valid,
 )
 from interface.subprocess_env import interface_subprocess_env
+from interface.web_task_policy import task_prefix
 from interface.user_lifecycle_lock import (
     MAINTENANCE_ERROR_CODE,
     MAINTENANCE_ERROR_MARKER,
@@ -103,6 +104,7 @@ def _run_as_user(
         "-u",
         target.linux_user,
         "--",
+        *task_prefix(target.web_task_isolation),
         "env",
         "-i",
         f"HOME={target.home_dir}",
@@ -274,6 +276,26 @@ def _authorize_browser_path(target: HermesTarget, path: Path, *, mode: str) -> P
         raise RuntimeError(str(exc)) from exc
 
 
+def read_file_tree(target: HermesTarget, root: str | None, path: str | None, *, mode: str) -> dict[str, Any]:
+    mode = file_browser_policy.effective_browser_mode(mode, target.web_task_isolation)
+    root = _resolve_browser_root(target, root, mode=mode)
+    relative = _normalize_relative_path(path)
+    path = (root / relative).resolve()
+    path = _authorize_browser_path(target, path, mode=mode)
+    probe = _probe_path(target, path)
+    if not probe.get("exists"):
+        raise RuntimeError("Requested path does not exist")
+    if not probe.get("is_dir"):
+        raise RuntimeError("Requested path is not a directory")
+    if not (probe.get("readable") and probe.get("enterable")):
+        raise RuntimeError("Permission denied for this directory")
+    return {
+        "root": str(root),
+        "path": relative,
+        "entries": _list_directory(target, path, relative, mode=mode),
+    }
+
+
 def _tui_gateway_command(target: HermesTarget) -> list[str]:
     python_bin = os.getenv("INTERFACE_TUI_GATEWAY_PYTHON") or str(
         DEFAULT_HERMES_LITE_PYTHON
@@ -281,6 +303,7 @@ def _tui_gateway_command(target: HermesTarget) -> list[str]:
     runtime_env = runtime_profile_environment(
         profile_path=target.runtime_profile_path,
         browser_cdp_url=target.browser_cdp_url,
+        web_task_isolation=target.web_task_isolation,
     )
     runtime_env_args = [
         f"HERMES_DISABLE_LAZY_INSTALLS={runtime_env['HERMES_DISABLE_LAZY_INSTALLS']}",
@@ -307,6 +330,7 @@ def _tui_gateway_command(target: HermesTarget) -> list[str]:
         "-u",
         target.linux_user,
         "--",
+        *task_prefix(target.web_task_isolation),
         "env",
         "-i",
         f"HOME={target.home_dir}",
@@ -323,6 +347,8 @@ def _tui_gateway_command(target: HermesTarget) -> list[str]:
 
 
 def _exec_tui_gateway(target: HermesTarget) -> None:
+    if target.web_task_isolation:
+        ensure_service_ready(target)
     ensure_user_runtime_temp_dir(target)
     os.chdir(target.workdir)
     command = _tui_gateway_command(target)
@@ -584,43 +610,22 @@ def main() -> int:
 
         if args.command == "file-tree":
             target = _load_target(args.username)
-            root = _resolve_browser_root(target, args.root, mode=args.mode)
-            relative = _normalize_relative_path(args.path)
-            path = (root / relative).resolve()
-            path = _authorize_browser_path(target, path, mode=args.mode)
-            probe = _probe_path(target, path)
-            if not probe.get("exists"):
-                raise RuntimeError("Requested path does not exist")
-            if not probe.get("is_dir"):
-                raise RuntimeError("Requested path is not a directory")
-            if not (probe.get("readable") and probe.get("enterable")):
-                raise RuntimeError("Permission denied for this directory")
-            return _emit(
-                {
-                    "ok": True,
-                    "root": str(root),
-                    "path": relative,
-                    "entries": _list_directory(
-                        target,
-                        path,
-                        relative,
-                        mode=args.mode,
-                    ),
-                }
-            )
+            return _emit(dict(ok=True, **read_file_tree(target, args.root, args.path, mode=args.mode)))
 
         if args.command == "file-stream-v2":
             target = _load_target(args.username)
-            root = _resolve_browser_root(target, args.root, mode=args.mode)
+            mode = file_browser_policy.effective_browser_mode(args.mode, target.web_task_isolation)
+            root = _resolve_browser_root(target, args.root, mode=mode)
             relative = _normalize_relative_path(args.path)
             file_path = root / relative
-            _authorize_browser_path(target, file_path, mode=args.mode)
+            _authorize_browser_path(target, file_path, mode=mode)
             command = build_file_stream_worker_command(
                 linux_user=target.linux_user,
+                isolated=target.web_task_isolation,
                 home=target.home_dir,
                 browser_root=root,
                 requested_path=file_path,
-                mode=args.mode,
+                mode=mode,
                 public_data_root=file_browser_policy.DEFAULT_PUBLIC_DATA_PATH,
             )
             os.execvp(command[0], command)
@@ -630,6 +635,7 @@ def main() -> int:
             target = _load_target(args.username)
             command = build_file_upload_worker_command(
                 linux_user=target.linux_user,
+                isolated=target.web_task_isolation,
                 home=target.home_dir,
                 mapping_username=target.username,
                 filename=args.filename,

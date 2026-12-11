@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from interface.test_legacy_account_fixture import seed_legacy_temporary_user
 from interface import admin_store, auth_db, privileged_helper, storage_snapshot_job
 from interface.home_usage import (
     HomeUsageError,
@@ -74,7 +75,7 @@ def test_home_usage_rejects_symlink_and_parses_only_byte_count(
 
 def _user(db_path, username: str, *, temporary: bool = False):
     if temporary:
-        return auth_db.create_temporary_user(
+        return seed_legacy_temporary_user(
             username=username,
             email=f"{username}@temporary.example",
             password="Password1!",

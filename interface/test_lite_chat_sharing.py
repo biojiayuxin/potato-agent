@@ -22,7 +22,6 @@ def test_chat_sharing_ui_has_account_gate_and_accessible_dialogs() -> None:
     assert 'id="share-import-modal"' in index
     assert 'class="share-dialog share-import-dialog"' in index
     assert 'tabindex="-1"' in index
-    assert "!state.user.is_temporary" in source
     assert "state.user?.features?.chat_sharing" not in source
     assert "user?.features?.chat_sharing" in source
     assert "return typeof directFlag === 'boolean' ? directFlag : false" in source
@@ -66,7 +65,7 @@ def test_chat_share_dialog_copy_and_actions_are_concise() -> None:
 
     assert '<div class="share-dialog-kicker">Share chat</div>' not in index
     assert '<div class="share-dialog-kicker">Link created</div>' not in index
-    assert "Anyone with this link must sign in or use Quick Start to view the conversation." in index
+    assert "Anyone with this link must sign in to view the conversation." in index
     assert 'id="share-result-done"' not in index
     assert "shareResultDone" not in source
     assert "new Intl.DateTimeFormat('en-US'," in source

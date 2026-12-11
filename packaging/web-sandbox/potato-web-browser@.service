@@ -1,0 +1,10 @@
+[Unit]
+Description=Private Potato browser for %i
+BindsTo=potato-web-browser@%i.socket
+After=potato-web-browser@%i.socket
+
+[Service]
+ExecStart=/usr/bin/unshare --mount --propagation private -- /usr/bin/python3 -IS /usr/local/libexec/potato-web/browser-service.py %i
+UMask=0077
+KillMode=control-group
+TimeoutStopSec=10

@@ -27,9 +27,8 @@ def site(static_site):
     return static_site.replace("127.0.0.1", "workspace.test")
 
 
-@pytest.mark.parametrize("auth", ["signin", "temporary"])
-def test_http_login_and_examples(context, site, auth):
-    check_login(context, site, auth)
+def test_http_login_and_examples(context, site):
+    check_login(context, site)
 
 
 def test_http_idle_and_resume_keep_chat_and_draft(context, site):

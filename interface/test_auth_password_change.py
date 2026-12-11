@@ -429,6 +429,42 @@ def test_password_reset_rejects_weak_new_password_without_consuming_code(
         client.close()
 
 
+def test_legacy_temporary_user_cannot_receive_or_redeem_reset_code(tmp_path, monkeypatch):
+    from interface.test_legacy_account_fixture import seed_legacy_temporary_user
+
+    client, app, auth, db_path = _load_app(tmp_path, monkeypatch)
+    user = seed_legacy_temporary_user(
+        username="legacy", email="legacy@example.com", password="Oldpassword1!",
+        mapping_username="legacy", db_path=db_path,
+    )
+
+    async def unexpected_send(**kwargs):
+        pytest.fail("A password reset email was sent to a temporary user")
+
+    monkeypatch.setattr(app, "send_password_reset_email", unexpected_send)
+    try:
+        response = client.post("/api/auth/password-reset/email-verifications", json={"email": user.email})
+        assert response.status_code == 200
+        verification_id = response.json()["verification_id"]
+        code = "123456"
+        # A code delivered before the cutover must also be unusable.
+        purpose = auth.EMAIL_VERIFICATION_PURPOSE_PASSWORD_RESET
+        with sqlite3.connect(db_path) as conn:
+            conn.execute(
+                "update email_verifications set code_hash=? where id=?",
+                (app._hash_email_verification_code(user.email, code, purpose=purpose), verification_id),
+            )
+        response = client.post("/api/auth/password-reset", json={
+            "email": user.email, "new_password": "Newpassword1!",
+            "email_verification_id": verification_id, "email_verification_code": code,
+        })
+        assert response.status_code == 400
+        _, password_hash = auth.get_user_with_password_by_id(user.id, db_path=db_path)
+        assert auth.verify_password("Oldpassword1!", password_hash)
+    finally:
+        client.close()
+
+
 def test_password_reset_email_verification_does_not_send_for_unknown_email(
     tmp_path,
     monkeypatch,

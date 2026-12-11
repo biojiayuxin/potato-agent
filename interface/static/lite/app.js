@@ -73,8 +73,6 @@ const state = {
   signinAgreementRequired: false,
   pendingApproval: null,
   approvalSubmitting: false,
-  temporaryConfirmResolve: null,
-  temporaryConfirmPreviousFocus: null,
   updateNotes: null,
   updateNotesExpanded: false,
   pendingSessionPromise: null,
@@ -111,9 +109,6 @@ const SESSION_EXPIRED_MESSAGE = 'Workspace slept after inactivity. Please sign i
 const COMMON_PASSWORD_SYMBOLS = '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~';
 const PASSWORD_COMPLEXITY_MESSAGE = (
   'Password must be at least 8 characters and include uppercase letters, lowercase letters, numbers, and common symbols.'
-);
-const TEMPORARY_USER_NOTICE = (
-  'After 30 minutes of inactivity, chat history and workspace data are deleted.'
 );
 const SUPPORTED_FILE_BROWSER_MODES = new Set([
   'home_only',
@@ -174,13 +169,6 @@ const dom = {
   registerAgreementCheckbox: document.getElementById('register-agreement-checkbox'),
   showRegisterButton: document.getElementById('show-register-button'),
   showLoginButton: document.getElementById('show-login-button'),
-  showTemporaryButton: document.getElementById('show-temporary-button'),
-  temporaryConfirmModal: document.getElementById('temporary-confirm-modal'),
-  temporaryConfirmBackdrop: document.getElementById('temporary-confirm-backdrop'),
-  temporaryConfirmClose: document.getElementById('temporary-confirm-close'),
-  temporaryConfirmCancel: document.getElementById('temporary-confirm-cancel'),
-  temporaryConfirmStart: document.getElementById('temporary-confirm-start'),
-  temporaryAgreementCheckbox: document.getElementById('temporary-agreement-checkbox'),
   authBackButton: document.getElementById('auth-back-button'),
   switchRegisterButton: document.getElementById('switch-register-button'),
   registerBackButton: document.getElementById('register-back-button'),
@@ -306,7 +294,6 @@ const dom = {
 };
 
 let loginInFlight = false;
-let temporaryLoginInFlight = false;
 let bootstrapInFlight = false;
 let signupInFlight = false;
 let tuiBridge = null;
@@ -1215,7 +1202,6 @@ const isChatSharingFeatureEnabled = (user = state.user) => {
 
 const canCreateChatShares = () => Boolean(
   state.user
-  && !state.user.is_temporary
   && isChatSharingFeatureEnabled(state.user)
 );
 
@@ -2819,88 +2805,6 @@ const showChatError = (message) => {
   }, 10000);
 };
 
-const isTemporaryConfirmModalOpen = () => Boolean(dom.temporaryConfirmModal && !dom.temporaryConfirmModal.hidden);
-
-const getTemporaryConfirmFocusTargets = () => {
-  if (!dom.temporaryConfirmModal) return [];
-  return Array.from(
-    dom.temporaryConfirmModal.querySelectorAll('a[href], button, input'),
-  ).filter((element) => !element.disabled && !element.hidden);
-};
-
-const resolveTemporaryConfirmModal = (confirmed) => {
-  const resolve = state.temporaryConfirmResolve;
-  const previousFocus = state.temporaryConfirmPreviousFocus;
-  state.temporaryConfirmResolve = null;
-  state.temporaryConfirmPreviousFocus = null;
-
-  if (dom.temporaryConfirmModal) {
-    dom.temporaryConfirmModal.hidden = true;
-  }
-
-  if (previousFocus && document.contains(previousFocus)) {
-    window.requestAnimationFrame(() => previousFocus.focus({ preventScroll: true }));
-  }
-
-  if (resolve) {
-    resolve(Boolean(confirmed));
-  }
-};
-
-const confirmTemporaryWorkspace = async () => {
-  if (!dom.temporaryConfirmModal || !dom.temporaryConfirmStart) {
-    showError(dom.loginError, TEMPORARY_USER_NOTICE);
-    return false;
-  }
-
-  try {
-    await ensureAgreementMetadata();
-  } catch (error) {
-    showError(dom.loginError, String(error.message || 'Research preview terms are unavailable.'));
-    return false;
-  }
-
-  if (state.temporaryConfirmResolve) {
-    dom.temporaryConfirmStart.focus({ preventScroll: true });
-    return false;
-  }
-
-  if (dom.temporaryAgreementCheckbox) {
-    dom.temporaryAgreementCheckbox.checked = false;
-  }
-  dom.temporaryConfirmStart.disabled = true;
-  return new Promise((resolve) => {
-    state.temporaryConfirmResolve = resolve;
-    const activeElement = document.activeElement;
-    state.temporaryConfirmPreviousFocus = activeElement instanceof HTMLElement ? activeElement : null;
-    dom.temporaryConfirmModal.hidden = false;
-    window.requestAnimationFrame(() => dom.temporaryAgreementCheckbox?.focus({ preventScroll: true }));
-  });
-};
-
-const handleTemporaryConfirmKeydown = (event) => {
-  if (!isTemporaryConfirmModalOpen()) return false;
-
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    resolveTemporaryConfirmModal(false);
-    return true;
-  }
-
-  if (event.key !== 'Tab') return false;
-
-  const focusTargets = getTemporaryConfirmFocusTargets();
-  if (focusTargets.length === 0) return false;
-
-  const currentIndex = focusTargets.indexOf(document.activeElement);
-  const nextIndex = event.shiftKey
-    ? (currentIndex <= 0 ? focusTargets.length - 1 : currentIndex - 1)
-    : (currentIndex === focusTargets.length - 1 ? 0 : currentIndex + 1);
-  event.preventDefault();
-  focusTargets[nextIndex].focus({ preventScroll: true });
-  return true;
-};
-
 const APPROVAL_BUTTONS = [
   ['once', () => dom.approvalAllowOnce, 'Allow once'],
   ['session', () => dom.approvalAllowSession, 'Allow for session'],
@@ -3169,16 +3073,6 @@ const setLoginPending = (pending) => {
   submitButton.textContent = pending ? 'Signing in...' : 'Sign in';
 };
 
-const setTemporaryLoginPending = (pending) => {
-  temporaryLoginInFlight = pending;
-  if (dom.showTemporaryButton) {
-    dom.showTemporaryButton.disabled = pending;
-    dom.showTemporaryButton.textContent = pending ? 'Creating temporary workspace...' : 'Quick Start';
-  }
-  if (dom.showLoginButton) dom.showLoginButton.disabled = pending;
-  if (dom.showRegisterButton) dom.showRegisterButton.disabled = pending;
-};
-
 const setSignupPending = (pending) => {
   signupInFlight = pending;
   const submitButton = dom.registerForm.querySelector('button[type="submit"]');
@@ -3211,7 +3105,6 @@ const clearPasswordForm = () => {
 };
 
 const openPasswordModal = () => {
-  if (state.user?.is_temporary) return;
   if (!dom.passwordModal) return;
   clearPasswordForm();
   dom.passwordModal.hidden = false;
@@ -4116,12 +4009,9 @@ const startWorkspaceRuntime = async (user, { allowRetry = true, source = 'signin
   }
   const resume = workspaceStarted && workspace.canResume;
   state.pendingWorkspaceUser = user || null;
-  const isTemporaryUser = Boolean(user?.is_temporary);
   showRuntimeStartView({
-    title: isTemporaryUser ? 'Starting your temporary workspace' : 'Starting your Potato Agent runtime',
-    copy: isTemporaryUser
-      ? 'We are waking a temporary Potato Agent workspace for this browser session. This usually takes a few seconds.'
-      : 'We are waking the dedicated Potato Agent service bound to your account. This usually takes a few seconds.',
+    title: 'Starting your Potato Agent runtime',
+    copy: 'We are waking the dedicated Potato Agent service bound to your account. This usually takes a few seconds.',
     error: '',
     canRetry: false,
     canBack: false,
@@ -4186,10 +4076,8 @@ const startWorkspaceRuntime = async (user, { allowRetry = true, source = 'signin
     resetWorkspaceState();
     const message = String(error.message || 'Failed to start Potato Agent runtime');
     showRuntimeStartView({
-      title: isTemporaryUser ? 'Failed to start your temporary workspace' : 'Failed to start your Potato Agent runtime',
-      copy: isTemporaryUser
-        ? 'The temporary account was created, but its Potato Agent runtime could not be started. Review the error below before retrying.'
-        : source === 'restore'
+      title: 'Failed to start your Potato Agent runtime',
+      copy: source === 'restore'
         ? 'The previous session is valid, but the Potato Agent runtime could not be started. Review the error below before retrying.'
         : 'Sign-in succeeded, but the Potato Agent runtime could not be started. Review the error below before retrying.',
       error: message,
@@ -4353,10 +4241,8 @@ const api = async (path, options = {}) => {
       && requestAuthSessionGeneration === authSessionGeneration
       && (
         payload?.reason === 'idle_timeout'
-        || payload?.reason === 'temporary_user_expired'
         || payload?.reason === 'password_changed'
         || /Workspace slept/i.test(detail)
-        || /Temporary workspace expired/i.test(detail)
         || /Password changed/i.test(detail)
         || /Please sign in again/i.test(detail)
         || (state.user && /Not authenticated/i.test(detail))
@@ -6459,7 +6345,7 @@ const renderWorkspaceHeader = () => {
     dom.userName.textContent = state.user?.username || state.user?.name || state.user?.email || 'Potato workspace';
   }
   dom.userEmail.textContent = state.user?.email || '';
-  const canChangePassword = Boolean(state.user) && !state.user?.is_temporary;
+  const canChangePassword = Boolean(state.user);
   if (dom.changePasswordButton) dom.changePasswordButton.hidden = !canChangePassword;
   if (dom.sidebarChangePasswordButton) dom.sidebarChangePasswordButton.hidden = !canChangePassword;
   document.getElementById('sidebar-reset-workspace-button').hidden = !state.user?.workspace_reset?.enabled;
@@ -9646,55 +9532,6 @@ dom.showLoginButton.addEventListener('click', () => {
   setAuthViewMode('signin');
 });
 
-dom.showTemporaryButton?.addEventListener('click', async () => {
-  if (loginInFlight || temporaryLoginInFlight || bootstrapInFlight) return;
-  const confirmed = await confirmTemporaryWorkspace();
-  if (!confirmed) return;
-
-  try {
-    setTemporaryLoginPending(true);
-    const agreement = await ensureAgreementMetadata();
-    const response = await api('/api/auth/temporary', {
-      method: 'POST',
-      body: JSON.stringify({
-        agreement_version: agreement.version,
-        agreement_accepted: true,
-      }),
-    });
-    const user = await response.json();
-    workspace.authChanged();
-    await startWorkspaceRuntime(user, { allowRetry: true, source: 'temporary' });
-  } catch (error) {
-    setAuthViewMode('signin');
-    showError(dom.loginError, String(error.message || 'Failed to create temporary user'));
-  } finally {
-    setTemporaryLoginPending(false);
-  }
-});
-
-dom.temporaryConfirmBackdrop?.addEventListener('click', () => {
-  resolveTemporaryConfirmModal(false);
-});
-
-dom.temporaryConfirmClose?.addEventListener('click', () => {
-  resolveTemporaryConfirmModal(false);
-});
-
-dom.temporaryConfirmCancel?.addEventListener('click', () => {
-  resolveTemporaryConfirmModal(false);
-});
-
-dom.temporaryConfirmStart?.addEventListener('click', () => {
-  if (!dom.temporaryAgreementCheckbox?.checked) return;
-  resolveTemporaryConfirmModal(true);
-});
-
-dom.temporaryAgreementCheckbox?.addEventListener('change', () => {
-  if (dom.temporaryConfirmStart) {
-    dom.temporaryConfirmStart.disabled = !dom.temporaryAgreementCheckbox.checked;
-  }
-});
-
 dom.forgotPasswordButton?.addEventListener('click', () => {
   const loginEmail = document.getElementById('email')?.value.trim() || '';
   if (dom.passwordResetEmail && !dom.passwordResetEmail.value.trim()) {
@@ -9790,15 +9627,9 @@ document.addEventListener('click', () => {
 document.addEventListener('keydown', (event) => {
   if (handleShareModalKeydown(event)) return;
   if (event.key === 'Escape') {
-    if (handleTemporaryConfirmKeydown(event)) return;
     closeMobilePanel();
     closeSidebarSettingsMenu();
     closeUpdateNotesPanel();
-    return;
-  }
-
-  if (event.key === 'Tab') {
-    handleTemporaryConfirmKeydown(event);
   }
 });
 

@@ -1,0 +1,7 @@
+abi <abi/4.0>,
+# The trusted launcher selects this label before bwrap sets up the namespaces.
+# Only the unprivileged worker receives requests. Ubuntu needs the userns
+# grant for Chromium to create its nested renderer sandbox.
+profile potato-web-browser flags=(unconfined) {
+    userns,
+}

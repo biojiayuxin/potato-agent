@@ -1,0 +1,39 @@
+#!/usr/bin/python3 -I
+"""Forward the CLI to the browser worker for the caller's Linux account."""
+
+import base64
+import json
+import os
+import pwd
+import socket
+import sys
+
+
+def main():
+    account = pwd.getpwuid(os.getuid()).pw_name
+    request = {
+        "args": sys.argv[1:],
+        "cwd": os.getcwd(),
+        "session_dir": os.getenv("AGENT_BROWSER_SOCKET_DIR", ""),
+    }
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.connect(f"/run/potato-web-browser/{account}.sock")
+        sock.sendall(json.dumps(request).encode() + b"\n")
+        with sock.makefile("rb") as response:
+            # The worker streams CLI output, then an exit status. EOF alone
+            # never counts as a successful browser command.
+            for line in response:
+                channel, value = json.loads(line)
+                if channel == "exit":
+                    return int(value)
+                stream = {"out": sys.stdout.buffer, "err": sys.stderr.buffer}[channel]
+                stream.write(base64.b64decode(value, validate=True))
+                stream.flush()
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, KeyError, OSError):
+        sys.exit("Private browser service unavailable")

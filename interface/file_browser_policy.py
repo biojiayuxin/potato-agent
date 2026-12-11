@@ -46,6 +46,13 @@ def normalize_file_browser_mode(mode: str | None) -> str:
     return HOME_ONLY_MODE
 
 
+def effective_browser_mode(mode: str | None, isolated: bool) -> str:
+    normalized = normalize_file_browser_mode(mode)
+    if isolated and normalized == USER_READABLE_MODE:
+        return HOME_AND_PUBLIC_DATA_MODE
+    return normalized
+
+
 def _is_within(path: Path, root: Path) -> bool:
     try:
         path.relative_to(root)

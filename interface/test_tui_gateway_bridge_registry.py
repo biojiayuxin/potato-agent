@@ -160,6 +160,7 @@ def test_bridge_environment_injects_runtime_profile_guards(monkeypatch) -> None:
             workdir=Path("/home/hmx_alice/work"),
             runtime_profile_path=Path("/opt/potato/profile.yaml"),
             browser_cdp_url="ws://127.0.0.1:9222/devtools/browser/local",
+            web_task_isolation=False,
         ),
     )
 

@@ -10,6 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from interface.test_legacy_account_fixture import seed_legacy_temporary_user
 from interface import admin_store, admin_usage_client, auth_db, dashboard_api, model_proxy, token_usage_store
 from interface.admin_usage_client import AdminUsageUnavailable
 from interface.test_admin_proxy_usage import _record
@@ -36,7 +37,7 @@ def source(tmp_path, monkeypatch):
 
 
 def _user(path, name, *, temporary=False):
-    create = auth_db.create_temporary_user if temporary else auth_db.upsert_user
+    create = seed_legacy_temporary_user if temporary else auth_db.upsert_user
     return create(
         username=name, email=f"{name}@example.test", password="Password1!",
         mapping_username=name, db_path=path,

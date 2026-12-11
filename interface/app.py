@@ -37,6 +37,7 @@ from fastapi import (
     UploadFile,
     WebSocket,
     WebSocketDisconnect,
+    WebSocketException,
     status,
 )
 from fastapi.exceptions import RequestValidationError
@@ -54,7 +55,6 @@ from interface.auth_db import (
     activate_signup_user,
     cleanup_expired_agreement_acceptances,
     cleanup_terminal_signup_jobs,
-    create_temporary_user,
     create_pending_email_verification,
     create_signup_job_with_email_verification,
     delete_temporary_user_record,
@@ -64,7 +64,8 @@ from interface.auth_db import (
     email_verification_send_stats,
     get_next_pending_signup_job,
     get_signup_job,
-    get_user_by_email,
+    get_auth_user_by_email,
+    get_auth_user_by_id,
     get_user_by_id,
     get_user_with_password_by_id,
     get_user_with_password_by_login,
@@ -153,7 +154,7 @@ from interface import workspace_reset_api, workspace_reset_store
 from interface.file_browser_policy import (
     FileBrowserAccessError,
     authorize_file_browser_path,
-    normalize_file_browser_mode,
+    effective_browser_mode,
 )
 from interface.file_stream_worker import build_file_stream_worker_command
 from interface.file_upload_worker import (
@@ -212,6 +213,7 @@ from interface.runtime_state import (
 from interface.request_limits import RequestBodyLimitMiddleware
 from interface.redaction import force_redact_text, force_redact_value
 from interface.subprocess_env import interface_subprocess_env
+from interface.web_task_policy import task_prefix
 from interface.secret_config import (
     load_session_cookie_secure,
     load_session_secret,
@@ -340,8 +342,6 @@ CHAT_SHARE_REQUEST_HEADER = "X-Potato-Request"
 CHAT_SHARE_REQUEST_HEADER_VALUE = "1"
 CHAT_SHARE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 TURN_SUBMISSION_RECEIPT_HEARTBEAT_SECONDS = 30
-TEMPORARY_USER_PREFIX = "temp"
-TEMPORARY_USER_EMAIL_DOMAIN = "temporary.potato-agent.local"
 FILENAME_SANITIZE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 TEXT_PREVIEW_EXTENSIONS = {
     ".bat",
@@ -430,7 +430,6 @@ ACTIVITY_REFRESH_EXCLUDED_PATHS = {
     "/api/auth/session",
     "/api/auth/signin",
     "/api/auth/signout",
-    "/api/auth/temporary",
     "/api/auth/password-reset",
     "/api/auth/password-reset/email-verifications",
     "/api/files/revision",
@@ -462,7 +461,6 @@ class CurrentUser:
     role: str
     mapping_username: str
     target: HermesTarget
-    is_temporary: bool = False
 
 
 class SigninRequest(BaseModel):
@@ -479,11 +477,6 @@ class SignupRequest(BaseModel):
     display_name: str = ""
     email_verification_id: str = ""
     email_verification_code: str = ""
-    agreement_version: str = ""
-    agreement_accepted: bool = False
-
-
-class TemporaryAuthRequest(BaseModel):
     agreement_version: str = ""
     agreement_accepted: bool = False
 
@@ -587,8 +580,8 @@ def _attachment_total_size_bytes(attachments: list[dict[str, Any]]) -> int:
     return total_size
 
 
-def _normalized_file_browser_mode() -> str:
-    return normalize_file_browser_mode(FILE_BROWSER_MODE)
+def _normalized_file_browser_mode(user: CurrentUser) -> str:
+    return effective_browser_mode(FILE_BROWSER_MODE, user.target.web_task_isolation)
 
 
 def _now_seconds() -> int:
@@ -596,8 +589,7 @@ def _now_seconds() -> int:
 
 
 def _chat_share_recipient_id(user: CurrentUser) -> str:
-    account_kind = "temporary" if user.is_temporary else "formal"
-    return f"{account_kind}:{user.id}"
+    return f"formal:{user.id}"
 
 
 def _chat_share_recipient_id_for_user_id(user_id: str, *, is_temporary: bool) -> str:
@@ -829,40 +821,6 @@ def _reset_mapping_store_cache() -> None:
     mapping_store._targets = []
 
 
-def _generate_temporary_identity() -> tuple[str, str, str]:
-    for _ in range(10):
-        username = f"{TEMPORARY_USER_PREFIX}_{int(time.time())}_{secrets.token_hex(4)}"
-        email = f"{username}@{TEMPORARY_USER_EMAIL_DOMAIN}"
-        if username_exists(username) or email_exists(email):
-            continue
-        return username, email, "Temporary User"
-    raise HTTPException(
-        status_code=503,
-        detail="Failed to allocate a temporary user name. Please try again.",
-    )
-
-
-async def _rollback_temporary_provision(username: str) -> None:
-    normalized_username = username.strip()
-    if not normalized_username:
-        return
-    with contextlib.suppress(Exception):
-        await asyncio.to_thread(
-            privileged_client.deprovision_user,
-            normalized_username,
-            delete_home=True,
-        )
-    with contextlib.suppress(Exception):
-        await asyncio.to_thread(privileged_client.remove_mapping, normalized_username)
-    with contextlib.suppress(Exception):
-        await asyncio.to_thread(
-            delete_user_by_mapping_username,
-            normalized_username,
-        )
-    with contextlib.suppress(Exception):
-        _reset_mapping_store_cache()
-
-
 def _process_signup_job_sync(job: dict[str, Any]) -> None:
     job_id = str(job["job_id"])
     username = str(job["username"])
@@ -981,7 +939,7 @@ def _serialize_user(user: CurrentUser) -> dict[str, Any]:
         "role": user.role,
         "mapping_username": user.mapping_username,
         "workspace_root": str(_get_user_workspace_root(user)),
-        "is_temporary": bool(user.is_temporary),
+        "is_temporary": False,
         "features": {"chat_sharing": CHAT_SHARING_ENABLED},
         "workspace_reset": workspace_reset_api.feature_state(user),
     }
@@ -1024,8 +982,8 @@ def _resolve_current_user(request: Request) -> tuple[CurrentUser | None, str | N
         return None, None
 
     issued_at = int(decoded.get("iat") or 0)
-    record = get_user_by_id(user_id)
-    if record is None or not record.active:
+    record = get_auth_user_by_id(user_id)
+    if record is None:
         return None, None
     token_session_version = int(decoded.get("sv") or 0)
     if token_session_version != int(record.auth_session_version):
@@ -1036,8 +994,6 @@ def _resolve_current_user(request: Request) -> tuple[CurrentUser | None, str | N
     revoked_reason = str((runtime_state or {}).get("last_sleep_reason") or "").strip()
     if revoked_after and issued_at <= revoked_after:
         return None, revoked_reason or "idle_timeout"
-
-    record_is_temporary = is_temporary_user(record.id)
 
     target = mapping_store.resolve_target(
         mapping_username=record.mapping_username,
@@ -1056,7 +1012,6 @@ def _resolve_current_user(request: Request) -> tuple[CurrentUser | None, str | N
             role=record.role,
             mapping_username=record.mapping_username,
             target=target,
-            is_temporary=record_is_temporary,
         ),
         None,
     )
@@ -1064,17 +1019,12 @@ def _resolve_current_user(request: Request) -> tuple[CurrentUser | None, str | N
 
 async def get_current_user_ws(websocket: WebSocket) -> CurrentUser:
     user, revoked_reason = await asyncio.to_thread(_resolve_current_user, websocket)
-    if user is None and revoked_reason:
-        await websocket.close(code=4401, reason=_revocation_message(revoked_reason))
-        raise RuntimeError("websocket session revoked")
     if user is None:
-        await websocket.close(code=4401, reason="Not authenticated")
-        raise RuntimeError("websocket unauthenticated")
+        reason = _revocation_message(revoked_reason) if revoked_reason else "Not authenticated"
+        raise WebSocketException(code=4401, reason=reason)
     activity_recorded = await asyncio.to_thread(mark_foreground_activity, user.id)
     if activity_recorded is False:
-        reason = "temporary_user_expired" if user.is_temporary else "idle_timeout"
-        await websocket.close(code=4401, reason=_revocation_message(reason))
-        raise RuntimeError("websocket runtime sleep is in progress")
+        raise WebSocketException(code=4401, reason=_revocation_message("idle_timeout"))
     return user
 
 
@@ -1160,7 +1110,7 @@ def _authorize_file_browser_target(user: CurrentUser, path: Path) -> Path:
         return authorize_file_browser_path(
             path,
             home=user.target.home_dir,
-            mode=_normalized_file_browser_mode(),
+            mode=_normalized_file_browser_mode(user),
         )
     except FileBrowserAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -1313,7 +1263,7 @@ def _filter_file_browser_entries(
             authorize_file_browser_path(
                 directory / name,
                 home=user.target.home_dir,
-                mode=_normalized_file_browser_mode(),
+                mode=_normalized_file_browser_mode(user),
             )
         except FileBrowserAccessError:
             continue
@@ -1359,6 +1309,7 @@ class _UserSessionDBProxy:
                         "-u",
                         self.spec.linux_user,
                         "--",
+                        *task_prefix(self.spec.web_task_isolation),
                         "env",
                         "-i",
                         f"HOME={self.spec.home_dir}",
@@ -3679,7 +3630,7 @@ def _file_stream_command_for_user(
     root: str | None,
     path: str,
 ) -> list[str]:
-    mode = _normalized_file_browser_mode()
+    mode = _normalized_file_browser_mode(user)
     browser_root = _resolve_file_browser_root(user, root)
     relative_path = _normalize_relative_browser_path(path)
     requested_path = browser_root / relative_path
@@ -3693,6 +3644,7 @@ def _file_stream_command_for_user(
             path=relative_path,
         )
     return build_file_stream_worker_command(
+        isolated=user.target.web_task_isolation,
         linux_user=user.target.linux_user,
         home=user.target.home_dir,
         browser_root=browser_root,
@@ -4046,12 +3998,9 @@ async def refresh_authenticated_activity(request: Request, call_next):
                 mark_foreground_activity, user.id
             )
             if activity_recorded is False:
-                reason = (
-                    "temporary_user_expired" if user.is_temporary else "idle_timeout"
-                )
                 return JSONResponse(
                     status_code=401,
-                    content={"detail": _revocation_message(reason)},
+                    content={"detail": _revocation_message("idle_timeout")},
                 )
     return await call_next(request)
 
@@ -4506,7 +4455,7 @@ async def signin(payload: SigninRequest, response: Response) -> Any:
         )
 
     record, password_hash = await asyncio.to_thread(
-        get_user_with_password_by_login, login
+        get_user_with_password_by_login, login, for_signin=True
     )
     if record is None or not record.active:
         raise HTTPException(status_code=401, detail="Invalid credentials")
@@ -4559,85 +4508,11 @@ async def signin(payload: SigninRequest, response: Response) -> Any:
         role=record.role,
         mapping_username=record.mapping_username,
         target=target,
-        is_temporary=await asyncio.to_thread(is_temporary_user, record.id),
     )
     _set_session_cookie(
         response, _create_session_token(user.id, record.auth_session_version)
     )
     return _serialize_user(user)
-
-
-@app.post("/api/auth/temporary")
-async def create_temporary_auth_session(
-    response: Response,
-    payload: TemporaryAuthRequest | None = None,
-) -> dict[str, Any]:
-    agreement = _validate_current_agreement_acceptance(
-        payload.agreement_version if payload is not None else "",
-        payload.agreement_accepted if payload is not None else False,
-    )
-    last_integrity_error: sqlite3.IntegrityError | None = None
-    for _ in range(3):
-        username, email, display_name = await asyncio.to_thread(
-            _generate_temporary_identity
-        )
-        password = secrets.token_urlsafe(32)
-        try:
-            await asyncio.to_thread(
-                privileged_client.provision_user,
-                username,
-                email=email,
-                display_name=display_name,
-            )
-            _reset_mapping_store_cache()
-            target = mapping_store.get_target_by_username(username)
-            if target is None:
-                raise RuntimeError("Failed to resolve newly created temporary runtime.")
-
-            record = await asyncio.to_thread(
-                create_temporary_user,
-                username=username,
-                email=email,
-                password=password,
-                mapping_username=username,
-                name=display_name,
-                agreement_version=str(agreement["version"]),
-                agreement_document_sha256=str(agreement["sha256"]),
-            )
-            user = CurrentUser(
-                id=record.id,
-                email=record.email,
-                username=record.username,
-                name=record.name,
-                role=record.role,
-                mapping_username=record.mapping_username,
-                target=target,
-                is_temporary=True,
-            )
-            _set_session_cookie(
-                response,
-                _create_session_token(user.id, record.auth_session_version),
-            )
-            return _serialize_user(user)
-        except sqlite3.IntegrityError as exc:
-            last_integrity_error = exc
-            await _rollback_temporary_provision(username)
-            continue
-        except Exception as exc:
-            await _rollback_temporary_provision(username)
-            raise HTTPException(
-                status_code=503,
-                detail=f"Failed to create temporary user: {exc}",
-            ) from exc
-
-    raise HTTPException(
-        status_code=503,
-        detail=(
-            "Failed to allocate a temporary user name."
-            if last_integrity_error is None
-            else "Temporary user name collision. Please try again."
-        ),
-    )
 
 
 @app.post("/api/auth/signup/email-verifications")
@@ -4805,7 +4680,7 @@ async def create_password_reset_email_verification(
         now=now,
     )
 
-    record = await asyncio.to_thread(get_user_by_email, email)
+    record = await asyncio.to_thread(get_auth_user_by_email, email)
     if record is not None and record.active:
         try:
             result = await send_password_reset_email(
@@ -4986,11 +4861,6 @@ async def change_password(
     response: Response,
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
-    if user.is_temporary:
-        raise HTTPException(
-            status_code=403,
-            detail="Temporary users cannot change passwords.",
-        )
     current_password = payload.current_password
     new_password = payload.new_password
     if not current_password or not new_password:
@@ -5292,13 +5162,6 @@ async def create_session_share(
 ) -> dict[str, Any]:
     _require_chat_share_request(request)
     await _validate_chat_share_json_body(request, ChatShareCreateRequest)
-    if user.is_temporary:
-        raise _chat_share_error(
-            403,
-            "formal_account_required",
-            "Chat sharing is only available to signed-in accounts.",
-        )
-
     logical_session_id, title, messages = await asyncio.to_thread(
         _load_chat_share_snapshot_sync,
         user,
@@ -6664,12 +6527,22 @@ def _delete_interface_session_state_sync(user_id: str, session_id: str) -> None:
     delete_session_events(user_id, session_id)
 
 
+def _isolated_directory(user: CurrentUser, root: str | None, path: str | None) -> dict[str, Any]:
+    from interface.privileged_helper import read_file_tree
+    try:
+        return read_file_tree(user.target, root, path, mode=_normalized_file_browser_mode(user))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
 def _load_direct_file_tree(
     user: CurrentUser,
     *,
     root: str | None,
     path: str | None,
 ) -> dict[str, Any]:
+    if user.target.web_task_isolation:
+        return _isolated_directory(user, root, path)
     browser_root = _resolve_file_browser_root(user, root)
     relative_path, target = _resolve_file_browser_target(browser_root, path)
     target = _authorize_file_browser_target(user, target)
@@ -6690,6 +6563,9 @@ def _load_direct_file_tree(
 
 
 def _open_direct_file_tree(user: CurrentUser, path: str) -> dict[str, Any]:
+    if user.target.web_task_isolation:
+        result = _isolated_directory(user, path, None)
+        return dict(result, opened_path=result["root"], mode=_normalized_file_browser_mode(user))
     target = _resolve_file_browser_root(user, path)
     _assert_user_can_open_directory(target, linux_user=user.target.linux_user)
     entries = _list_directory_as_user(
@@ -6699,7 +6575,7 @@ def _open_direct_file_tree(user: CurrentUser, path: str) -> dict[str, Any]:
     )
     entries = _filter_file_browser_entries(user, target, entries)
     return {
-        "mode": _normalized_file_browser_mode(),
+        "mode": _normalized_file_browser_mode(user),
         "root": str(target),
         "path": "",
         "opened_path": str(target),
@@ -6758,7 +6634,7 @@ async def files_tree(
             payload = await asyncio.to_thread(
                 privileged_client.file_tree,
                 user.target.username,
-                mode=_normalized_file_browser_mode(),
+                mode=_normalized_file_browser_mode(user),
                 root=root,
                 path=path,
             )
@@ -6788,7 +6664,7 @@ async def files_tree(
 async def files_config(user: CurrentUser = Depends(get_current_user)) -> dict[str, Any]:
     root = _get_user_workspace_root(user)
     return {
-        "mode": _normalized_file_browser_mode(),
+        "mode": _normalized_file_browser_mode(user),
         "home": str(user.target.home_dir),
         "root": str(root),
     }
@@ -6799,7 +6675,7 @@ async def open_directory(
     path: str,
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
-    mode = _normalized_file_browser_mode()
+    mode = _normalized_file_browser_mode(user)
     if _use_privileged_file_helper():
         try:
             payload = await asyncio.to_thread(
@@ -6983,6 +6859,7 @@ async def upload_file(
         )
     else:
         command = build_file_upload_worker_command(
+            isolated=user.target.web_task_isolation,
             linux_user=user.target.linux_user,
             home=user.target.home_dir,
             mapping_username=user.target.username,

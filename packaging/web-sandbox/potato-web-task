@@ -1,0 +1,38 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+profile potato-web-task flags=(mediate_deleted,attach_disconnected.path=/potato-disconnected/) {
+    network inet stream,
+    network inet dgram,
+    network inet6 stream,
+    network inet6 dgram,
+    unix,
+    signal (receive) peer=unconfined,
+    signal peer=potato-web-task,
+    ptrace (read, readby) peer=potato-web-task,
+
+    /{usr/,}{bin,sbin,lib,lib32,lib64}/{,**} mrix,
+    /usr/{share,include,local}/{,**} mrix,
+    /opt/{potato-hermes-lite,potato-bio}/{,**} mrix,
+    /mnt/data/public_data/{,**} r,
+    owner /{home,mnt/data}/hmx*/{,**} mrwixk,
+    owner /{tmp,var/tmp,dev/shm}/** mrwixk,
+    owner /run/potato-web-browser/*.sock rw,
+    # systemd owns the listener in a different mount namespace from web tasks.
+    # Keep disconnected objects under a separate prefix with only this grant.
+    owner /potato-disconnected/run/potato-web-browser/*.sock rw,
+    include if exists <local/potato-web-task>
+    /dev/{null,zero,full,tty,ptmx} rw,
+    /dev/{u,}random r,
+    owner /dev/pts/[0-9]* rw,
+    /dev/pts/ptmx rw,
+    /etc/{ld.so.cache,ld.so.conf,ld.so.conf.d/**,localtime,timezone,os-release} mr,
+    /etc/{passwd,group,hosts,host.conf,nsswitch.conf,resolv.conf,gai.conf,services,protocols} r,
+    /run/systemd/resolve/{stub-resolv,resolv}.conf r,
+    /etc/{ssl/certs,fonts,alternatives,ca-certificates,profile.d,python3,python3.*}/{,**} r,
+    /etc/{bash.bashrc,profile,inputrc,bash_completion,mime.types} r,
+    /var/cache/fontconfig/{,**} r,
+    # Process identity and download FD validation. Host proc directories stay hidden.
+    owner @{PROC}/@{pid}/{stat,status,cmdline,maps,auxv} r,
+    owner @{PROC}/@{pid}/fd/[0-9]* r,
+}

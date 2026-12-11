@@ -26,6 +26,7 @@ from typing import Callable, Iterable, Sequence
 
 from interface.hermes_profile import load_runtime_profile
 from interface.hermes_service import build_systemd_unit
+from interface.web_task_policy import BROWSER_CLIENT_DIR, TASK_PREFIX
 from interface.mapping import DEFAULT_MAPPING_PATH, HermesTarget, MappingStore
 
 
@@ -506,6 +507,7 @@ def _validate_rendered_unit(content: bytes, target: HermesTarget) -> None:
         "Environment=AGENT_BROWSER_ENGINE=chrome",
         "Environment=HERMES_BUNDLED_SKILLS=/opt/potato-hermes-lite/current/share/hermes/skills",
         "Environment=HERMES_OPTIONAL_SKILLS=/opt/potato-hermes-lite/current/share/hermes/optional-skills",
+        f"Environment=HERMES_AGENT_BROWSER_BIN_DIR={BROWSER_CLIENT_DIR}" if target.web_task_isolation else
         "Environment=HERMES_AGENT_BROWSER_BIN_DIR=/opt/potato-hermes-lite/current/browser/bin",
         "Environment=AGENT_BROWSER_EXECUTABLE_PATH=/opt/potato-hermes-lite/current/browser/chrome/chrome-linux64/chrome",
         f"Environment=HERMES_RUNTIME_PROFILE_PATH={target.runtime_profile_path}",
@@ -522,6 +524,10 @@ def _validate_rendered_unit(content: bytes, target: HermesTarget) -> None:
         "InaccessiblePaths=-/opt/interface-env",
     }
     lines = set(rendered.splitlines())
+    if target.web_task_isolation:
+        required_lines.add(f"Requires=potato-web-browser@{target.linux_user}.socket")
+        if not any(line.startswith("ExecStart=" + " ".join(TASK_PREFIX) + " ") for line in lines):
+            raise UnitRefreshError("missing web task AppArmor launcher")
     missing = sorted(required_lines - lines)
     if missing:
         raise UnitRefreshError(

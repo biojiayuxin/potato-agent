@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 import pytest
 
+from interface.test_legacy_account_fixture import seed_legacy_temporary_user
 import interface.auth_db as auth_db
 from interface.runtime_state import (
     claim_temporary_user_cleanup,
@@ -35,7 +36,7 @@ def test_temporary_user_db_helpers_create_and_delete(tmp_path) -> None:
     db_path = tmp_path / "interface.db"
     auth_db.ensure_auth_db(db_path)
 
-    user = auth_db.create_temporary_user(
+    user = seed_legacy_temporary_user(
         username="temp_1",
         email="temp_1@temporary.example",
         password="random-password",
@@ -66,7 +67,7 @@ def test_temporary_user_db_helpers_create_and_delete(tmp_path) -> None:
 def test_idle_temporary_candidates_include_users_without_runtime_state(tmp_path) -> None:
     db_path = tmp_path / "interface.db"
     auth_db.ensure_auth_db(db_path)
-    user = auth_db.create_temporary_user(
+    user = seed_legacy_temporary_user(
         username="temp_1",
         email="temp_1@temporary.example",
         password="random-password",
@@ -94,7 +95,7 @@ def test_idle_temporary_candidates_include_users_without_runtime_state(tmp_path)
 def test_temporary_idle_uses_background_activity_like_regular_users(tmp_path) -> None:
     db_path = tmp_path / "interface.db"
     auth_db.ensure_auth_db(db_path)
-    user = auth_db.create_temporary_user(
+    user = seed_legacy_temporary_user(
         username="temp_1",
         email="temp_1@temporary.example",
         password="random-password",
@@ -142,7 +143,7 @@ def test_temporary_idle_uses_background_activity_like_regular_users(tmp_path) ->
 def test_temporary_idle_respects_active_runtime_lease(tmp_path) -> None:
     db_path = tmp_path / "interface.db"
     auth_db.ensure_auth_db(db_path)
-    user = auth_db.create_temporary_user(
+    user = seed_legacy_temporary_user(
         username="temp_1",
         email="temp_1@temporary.example",
         password="random-password",
@@ -196,7 +197,7 @@ def test_temporary_idle_respects_active_runtime_lease(tmp_path) -> None:
 def test_temporary_cleanup_claim_rechecks_and_marks_cleaning(tmp_path) -> None:
     db_path = tmp_path / "interface.db"
     auth_db.ensure_auth_db(db_path)
-    user = auth_db.create_temporary_user(
+    user = seed_legacy_temporary_user(
         username="temp_1",
         email="temp_1@temporary.example",
         password="random-password",
@@ -262,7 +263,7 @@ def test_temporary_cleanup_claim_rejects_recent_activity(
 ) -> None:
     db_path = tmp_path / "interface.db"
     auth_db.ensure_auth_db(db_path)
-    user = auth_db.create_temporary_user(
+    user = seed_legacy_temporary_user(
         username="temp_1",
         email="temp_1@temporary.example",
         password="random-password",
@@ -313,7 +314,7 @@ def test_temporary_cleanup_claim_rejects_recent_activity(
 def test_cleanup_claim_blocks_late_activity_and_active_lease(tmp_path) -> None:
     db_path = tmp_path / "interface.db"
     auth_db.ensure_auth_db(db_path)
-    user = auth_db.create_temporary_user(
+    user = seed_legacy_temporary_user(
         username="temp_1",
         email="temp_1@temporary.example",
         password="random-password",
@@ -400,7 +401,7 @@ def test_cleanup_claim_blocks_late_activity_and_active_lease(tmp_path) -> None:
 def test_temporary_cleanup_claim_honors_retry_window(tmp_path) -> None:
     db_path = tmp_path / "interface.db"
     auth_db.ensure_auth_db(db_path)
-    user = auth_db.create_temporary_user(
+    user = seed_legacy_temporary_user(
         username="temp_1",
         email="temp_1@temporary.example",
         password="random-password",
@@ -450,7 +451,7 @@ def test_temporary_cleanup_claim_honors_retry_window(tmp_path) -> None:
 def test_temporary_cleanup_claim_discards_expired_bridge_lease(tmp_path) -> None:
     db_path = tmp_path / "interface.db"
     auth_db.ensure_auth_db(db_path)
-    user = auth_db.create_temporary_user(
+    user = seed_legacy_temporary_user(
         username="temp_1",
         email="temp_1@temporary.example",
         password="random-password",
@@ -576,79 +577,56 @@ def _load_app(tmp_path, monkeypatch):
     return TestClient(app_mod.app), app_mod, auth_db_mod, db_path
 
 
-def test_temporary_auth_session_creates_user_and_cookie(tmp_path, monkeypatch) -> None:
-    client, app_mod, auth_db_mod, db_path = _load_app(tmp_path, monkeypatch)
+@pytest.mark.parametrize("transport", ["cookie", "bearer"])
+def test_legacy_temporary_credentials_cannot_access_workspace(tmp_path, monkeypatch, transport):
+    from starlette.websockets import WebSocketDisconnect
 
-    response = client.post(
-        "/api/auth/temporary",
-        json={
-            "agreement_version": app_mod.CURRENT_AGREEMENT_VERSION,
-            "agreement_accepted": True,
-        },
+    client, app, auth, db_path = _load_app(tmp_path, monkeypatch)
+    user = seed_legacy_temporary_user(
+        username="legacy", email="legacy@example.com", password="Password1!",
+        mapping_username="legacy", db_path=db_path,
     )
+    app.privileged_client.provision_user(user.username)  # fixture runtime mapping
+    for login in (user.username, user.email):
+        response = client.post("/api/auth/signin", json={"email": login, "password": "Password1!"})
+        assert response.status_code == 401
+        assert app.SESSION_COOKIE_NAME not in client.cookies
 
-    assert response.status_code == 200, response.text
-    payload = response.json()
-    assert payload["is_temporary"] is True
-    assert payload["username"].startswith("temp_")
-    assert app_mod.SESSION_COOKIE_NAME in client.cookies
+    token = app._create_session_token(user.id, user.auth_session_version)
+    headers = {}
+    if transport == "cookie":
+        client.cookies.set(app.SESSION_COOKIE_NAME, token)
+    else:
+        headers["Authorization"] = f"Bearer {token}"
 
-    users = auth_db_mod.list_users(db_path=db_path)
-    assert len(users) == 1
-    assert users[0].username == payload["username"]
-    assert auth_db_mod.is_temporary_user(users[0].id, db_path=db_path)
-    acceptance = auth_db_mod.get_agreement_acceptance(
-        users[0].id,
-        app_mod.CURRENT_AGREEMENT_VERSION,
-        db_path=db_path,
-    )
-    assert acceptance is not None
-    assert acceptance["source"] == "temporary"
+    def unexpected(*args, **kwargs):
+        pytest.fail("A denied request reached the workspace")
 
-    session_response = client.get("/api/auth/session")
-    assert session_response.status_code == 200, session_response.text
-    session_payload = session_response.json()
-    assert session_payload["authenticated"] is True
-    assert session_payload["user"]["is_temporary"] is True
-
-
-def test_expired_temporary_session_waits_for_scheduler_revocation(tmp_path, monkeypatch) -> None:
-    client, app_mod, auth_db_mod, db_path = _load_app(tmp_path, monkeypatch)
-    response = client.post(
-        "/api/auth/temporary",
-        json={
-            "agreement_version": app_mod.CURRENT_AGREEMENT_VERSION,
-            "agreement_accepted": True,
-        },
-    )
-    assert response.status_code == 200, response.text
-    user = auth_db_mod.list_users(db_path=db_path)[0]
-    old_activity_at = 1000
-    with sqlite3.connect(str(db_path)) as conn:
-        conn.execute(
-            "update temporary_users set created_at = ? where user_id = ?",
-            (old_activity_at, user.id),
-        )
-        conn.commit()
-
-    session_response = client.get("/api/auth/session")
-    assert session_response.status_code == 200, session_response.text
-    session_payload = session_response.json()
-    assert session_payload["authenticated"] is True
-
-    app_mod.revoke_runtime_session(user.id, reason="temporary_user_expired")
-    revoked_response = client.get("/api/auth/session")
-    assert revoked_response.status_code == 200, revoked_response.text
-    session_payload = revoked_response.json()
-    assert session_payload["authenticated"] is False
-    assert session_payload["reason"] == "temporary_user_expired"
+    monkeypatch.setattr(app, "mark_foreground_activity", unexpected)
+    monkeypatch.setattr(app.privileged_client, "ensure_runtime", unexpected)
+    monkeypatch.setattr(app, "_get_tui_bridge_for_user", unexpected)
+    assert client.get("/api/auth/session", headers=headers).json() == {"authenticated": False}
+    assert client.get("/api/auth/me", headers=headers).status_code == 401
+    for path, body in (
+        ("/api/runtime/start", {}),
+        ("/api/sessions/new/turns", {"prompt": "test", "request_id": "test"}),
+        ("/api/auth/password", {"current_password": "Password1!", "new_password": "OtherPassword1!"}),
+        ("/api/chat-shares/import", {"token": "a" * 43}),
+        ("/api/sessions/session-1/shares", {}),
+    ):
+        assert client.post(path, headers=headers, json=body).status_code == 401
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with client.websocket_connect("/api/tui/ws", headers=headers):
+            pytest.fail("Temporary WebSocket was accepted")
+    assert closed.value.code == 4401
+    assert auth.get_auth_user_by_email(user.email, db_path=db_path) is None
 
 
 def test_failed_temporary_cleanup_without_mapping_removes_local_state(
     tmp_path, monkeypatch
 ) -> None:
     _, app_mod, auth_db_mod, db_path = _load_app(tmp_path, monkeypatch)
-    user = auth_db_mod.create_temporary_user(
+    user = seed_legacy_temporary_user(
         username="temp_orphan",
         email="temp_orphan@temporary.example",
         password="random-password",
@@ -711,26 +689,3 @@ def test_file_tree_refresh_does_not_extend_activity(tmp_path, monkeypatch) -> No
     assert app_mod._should_refresh_activity_for_request(upload_request) is True
     assert app_mod._should_refresh_activity_for_request(background_session_refresh) is False
     assert app_mod._should_refresh_activity_for_request(foreground_session_refresh) is True
-
-
-def test_temporary_user_cannot_change_password(tmp_path, monkeypatch) -> None:
-    client, app_mod, _, _ = _load_app(tmp_path, monkeypatch)
-    response = client.post(
-        "/api/auth/temporary",
-        json={
-            "agreement_version": app_mod.CURRENT_AGREEMENT_VERSION,
-            "agreement_accepted": True,
-        },
-    )
-    assert response.status_code == 200, response.text
-
-    password_response = client.post(
-        "/api/auth/password",
-        json={
-            "current_password": "anything",
-            "new_password": "Newpassword1!",
-        },
-    )
-
-    assert password_response.status_code == 403, password_response.text
-    assert password_response.json()["detail"] == "Temporary users cannot change passwords."

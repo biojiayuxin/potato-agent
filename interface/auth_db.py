@@ -183,7 +183,7 @@ ACTIVE_SIGNUP_JOB_STATUSES = ("pending", "provisioning")
 TERMINAL_SIGNUP_JOB_STATUSES = ("completed", "failed")
 DEFAULT_SIGNUP_JOB_RETENTION_SECONDS = 3600
 DEFAULT_AGREEMENT_AUDIT_RETENTION_SECONDS = 3 * 365 * 24 * 60 * 60
-AGREEMENT_ACCEPTANCE_SOURCES = frozenset({"signup", "signin", "temporary"})
+AGREEMENT_ACCEPTANCE_SOURCES = frozenset({"signup", "signin"})
 EMAIL_VERIFICATION_PURPOSE_SIGNUP = "signup"
 EMAIL_VERIFICATION_PURPOSE_PASSWORD_RESET = "password_reset"
 EMAIL_VERIFICATION_STATUS_PENDING = "pending"
@@ -847,13 +847,29 @@ def get_user_by_login(
     return _row_to_user(row)
 
 
-def get_user_by_email(
+# Legacy temporary rows remain available to cleanup and historical reporting.
+_AUTH_USER_CONDITION = (
+    "active = 1 and not exists (select 1 from temporary_users where user_id = users.id)"
+)
+
+
+def get_auth_user_by_id(
+    user_id: str, db_path: Path = DEFAULT_AUTH_DB_PATH
+) -> InterfaceUser | None:
+    with connect_auth_db(db_path) as conn:
+        row = conn.execute(
+            f"select * from users where id = ? and {_AUTH_USER_CONDITION}", (user_id,)
+        ).fetchone()
+    return _row_to_user(row)
+
+
+def get_auth_user_by_email(
     email: str, db_path: Path = DEFAULT_AUTH_DB_PATH
 ) -> InterfaceUser | None:
     normalized_email = email.strip().lower()
     query = (
         "select id, username, email, name, role, mapping_username, active, auth_session_version, created_at, updated_at "
-        "from users where lower(email) = lower(?) limit 1"
+        f"from users where lower(email) = lower(?) and {_AUTH_USER_CONDITION} limit 1"
     )
     with connect_auth_db(db_path) as conn:
         row = conn.execute(query, (normalized_email,)).fetchone()
@@ -861,11 +877,12 @@ def get_user_by_email(
 
 
 def get_user_with_password_by_login(
-    login: str, db_path: Path = DEFAULT_AUTH_DB_PATH
+    login: str, db_path: Path = DEFAULT_AUTH_DB_PATH, *, for_signin: bool = False
 ) -> tuple[InterfaceUser | None, str | None]:
+    eligibility = f" and {_AUTH_USER_CONDITION}" if for_signin else ""
     query = (
         "select id, username, email, name, role, mapping_username, active, auth_session_version, created_at, updated_at, password_hash "
-        "from users where lower(email) = lower(?) or username = ? limit 1"
+        f"from users where (lower(email) = lower(?) or username = ?){eligibility} limit 1"
     )
     with connect_auth_db(db_path) as conn:
         row = conn.execute(query, (login, login)).fetchone()
@@ -908,77 +925,6 @@ def list_users(db_path: Path = DEFAULT_AUTH_DB_PATH) -> list[InterfaceUser]:
     with connect_auth_db(db_path) as conn:
         rows = conn.execute(query).fetchall()
     return [_row_to_user(row) for row in rows if row is not None]
-
-
-def create_temporary_user(
-    *,
-    username: str,
-    email: str,
-    password: str,
-    mapping_username: str,
-    name: str | None = None,
-    agreement_version: str = "",
-    agreement_document_sha256: str = "",
-    db_path: Path | None = None,
-) -> InterfaceUser:
-    resolved_db_path = db_path or DEFAULT_AUTH_DB_PATH
-    normalized_email = email.strip().lower()
-    normalized_username = username.strip()
-    normalized_mapping_username = mapping_username.strip()
-    display_name = (name or username).strip() or username
-    password_hash = hash_password(password)
-    now = int(time.time())
-    user_id = str(uuid.uuid4())
-
-    with connect_auth_db(resolved_db_path) as conn:
-        conn.execute("begin immediate")
-        conn.execute(
-            "insert into users (id, username, email, password_hash, name, role, mapping_username, active, created_at, updated_at) "
-            "values (?, ?, ?, ?, ?, 'user', ?, 1, ?, ?)",
-            (
-                user_id,
-                normalized_username,
-                normalized_email,
-                password_hash,
-                display_name,
-                normalized_mapping_username,
-                now,
-                now,
-            ),
-        )
-        conn.execute(
-            "insert into temporary_users (user_id, mapping_username, created_at, last_cleanup_attempt_at, cleanup_status, cleanup_error) "
-            "values (?, ?, ?, 0, ?, '')",
-            (
-                user_id,
-                normalized_mapping_username,
-                now,
-                TEMPORARY_USER_STATUS_ACTIVE,
-            ),
-        )
-        _claim_usage_identity(
-            conn,
-            mapping_username=normalized_mapping_username,
-            user_id=user_id,
-            account_type="temporary",
-            created_at=now,
-            source="temporary_user",
-        )
-        if agreement_version or agreement_document_sha256:
-            _record_agreement_acceptance_in_conn(
-                conn,
-                user_id=user_id,
-                agreement_version=agreement_version,
-                document_sha256=agreement_document_sha256,
-                accepted_at=now,
-                source="temporary",
-            )
-        conn.commit()
-
-    user = get_user_by_id(user_id, resolved_db_path)
-    if user is None:
-        raise RuntimeError("Failed to create temporary user")
-    return user
 
 
 def get_temporary_user(
@@ -1348,7 +1294,7 @@ def reset_user_password_with_email_verification(
     with connect_auth_db(db_path) as conn:
         conn.execute("begin immediate")
         row = conn.execute(
-            "select id from users where lower(email) = lower(?) and active = 1 limit 1",
+            f"select id from users where lower(email) = lower(?) and {_AUTH_USER_CONDITION} limit 1",
             (normalized_email,),
         ).fetchone()
         if row is None:

@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request as StarletteRequest
 
+from interface.test_legacy_account_fixture import seed_legacy_temporary_user
 from interface import (
     admin_api,
     admin_store,
@@ -85,7 +86,7 @@ def test_non_admin_temporary_and_unknown_logins_share_fuzzy_error(
 ) -> None:
     client, db_path = _build_client(tmp_path, monkeypatch)
     _create_user(db_path, "ordinary")
-    temporary = auth_db.create_temporary_user(
+    temporary = seed_legacy_temporary_user(
         username="temp_1234567890_0123abcd",
         email="temp@temporary.example",
         password="Password1!",
@@ -168,7 +169,7 @@ def test_overview_merges_retired_temp_and_hides_service_principal(
     alice = _create_user(db_path, "alice")
     runtime_state.mark_runtime_started(alice.id, db_path=db_path)
     retired_name = "temp_1234567890_0123abcd"
-    retired = auth_db.create_temporary_user(
+    retired = seed_legacy_temporary_user(
         username=retired_name,
         email="retired@temporary.example",
         password="Password1!",
@@ -263,7 +264,7 @@ def test_overview_defaults_to_type_groups_then_newest_registration_and_sorts_col
     alice = _create_user(db_path, "alice")
     runtime_state.mark_runtime_started(alice.id, db_path=db_path)
     active_temp_name = "temp_1234567890_11111111"
-    auth_db.create_temporary_user(
+    seed_legacy_temporary_user(
         username=active_temp_name,
         email="active@temporary.example",
         password="Password1!",
@@ -271,7 +272,7 @@ def test_overview_defaults_to_type_groups_then_newest_registration_and_sorts_col
         db_path=db_path,
     )
     retired_name = "temp_1234567890_22222222"
-    retired = auth_db.create_temporary_user(
+    retired = seed_legacy_temporary_user(
         username=retired_name,
         email="retired@temporary.example",
         password="Password1!",
