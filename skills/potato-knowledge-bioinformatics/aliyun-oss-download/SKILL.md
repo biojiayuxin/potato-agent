@@ -146,7 +146,12 @@ def parse_oss_uri(uri: str):
 
 
 def safe_relative_path(key: str, prefix: str) -> Path:
-    rel = key[len(prefix):] if prefix and key.startswith(prefix) else Path(key).name
+    if key == prefix:
+        rel = Path(key).name
+    elif key.startswith(prefix) and (not prefix or prefix.endswith("/")):
+        rel = key[len(prefix):]
+    else:
+        raise ValueError(f"key outside selected prefix: {key}")
     rel_path = Path(rel)
     if rel_path.is_absolute() or ".." in rel_path.parts:
         raise ValueError(f"unsafe object key: {key}")
@@ -170,16 +175,13 @@ def list_objects(bucket, prefix):
 
 def main():
     bucket_name, prefix = parse_oss_uri(OSS_URI)
-    if prefix and not prefix.endswith("/"):
-        # If the URI is meant as a directory, callers should include a trailing slash.
-        # Keeping this strict avoids accidentally stripping the wrong local path prefix.
-        pass
-
     DEST_DIR.mkdir(parents=True, exist_ok=True)
     auth = oss2.Auth(ACCESS_KEY_ID, ACCESS_KEY_SECRET)
     bucket = oss2.Bucket(auth, ENDPOINT, bucket_name)
 
     rows = list_objects(bucket, prefix)
+    if prefix and not prefix.endswith("/"):
+        rows = [row for row in rows if row["key"] == prefix]
     if not rows:
         raise RuntimeError(f"no objects found under prefix: oss://{bucket_name}/{prefix}")
 
@@ -187,11 +189,21 @@ def main():
     checkpoint_dir.mkdir(exist_ok=True)
     manifest_path = DEST_DIR / "oss_download_manifest.tsv"
 
+    targets = [(DEST_DIR / safe_relative_path(r["key"], prefix)).resolve() for r in rows]
+    reserved = {manifest_path.resolve(), checkpoint_dir.resolve()}
+    seen = set()
+    for target in targets:
+        if (not target.is_relative_to(DEST_DIR.resolve()) or target == DEST_DIR.resolve()
+                or target in seen or target in reserved or reserved.intersection(target.parents)):
+            raise ValueError(f"unsafe or duplicate download path: {target}")
+        seen.add(target)
+    if any(seen.intersection(target.parents) for target in targets):
+        raise ValueError("an object path is also a parent directory")
+
     total = sum(r["size"] for r in rows)
     downloaded = []
-    for i, r in enumerate(rows, 1):
+    for i, (r, local) in enumerate(zip(rows, targets), 1):
         key = r["key"]
-        local = DEST_DIR / safe_relative_path(key, prefix)
         local.parent.mkdir(parents=True, exist_ok=True)
         print(f"[{i}/{len(rows)}] {key} -> {local}", flush=True)
         if r["size"] == 0:

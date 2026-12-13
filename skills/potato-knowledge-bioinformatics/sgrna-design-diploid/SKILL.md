@@ -56,7 +56,7 @@ Confirm or infer these before execution:
    - default: knock out all functional alleles/copies of the target gene;
    - optional: family/multi-copy knockout.
 4. Check reusable databases:
-   - default: public_data/CRISPR_DB/<genome_name>/
+   - default: /mnt/data/public_data/CRISPR_DB/<genome_name>/
 
 If the user only gives a gene name, first resolve it to a target-genome gene ID before sequence extraction.
 
@@ -65,13 +65,13 @@ If the user only gives a gene name, first resolve it to a target-genome gene ID 
 Before creating any new combined genome, GMAP database, or CRISPOR genome database, first check the reusable CRISPR database root relative to the active workspace/home:
 
 ```text
-public_data/CRISPR_DB/<genome_name>/
+/mnt/data/public_data/CRISPR_DB/<genome_name>/
 ```
 
 The generic runtime layout is:
 
 ```text
-public_data/CRISPR_DB/<genome_name>/
+/mnt/data/public_data/CRISPR_DB/<genome_name>/
 ├── gmap/
 │   ├── <gmap_db_name>.version
 │   ├── <gmap_db_name>.ref*positions
@@ -88,7 +88,7 @@ public_data/CRISPR_DB/<genome_name>/
 Runtime variables:
 
 ```bash
-CRISPR_DB_ROOT=${CRISPR_DB_ROOT:-public_data/CRISPR_DB}
+CRISPR_DB_ROOT=${CRISPR_DB_ROOT:-/mnt/data/public_data/CRISPR_DB}
 CRISPR_DB="$CRISPR_DB_ROOT/<genome_name>"
 GMAP_DB_DIR="$CRISPR_DB/gmap"
 GMAP_DB_NAME="<gmap_db_name>"
@@ -105,7 +105,7 @@ If these DB files exist and smoke tests pass, reuse them directly. Routine sgRNA
 First check whether reusable GMAP/CRISPOR databases already exist under:
 
 ```text
-public_data/CRISPR_DB/<genome_name>/
+/mnt/data/public_data/CRISPR_DB/<genome_name>/
 ```
 
 Check database files, not merely the presence of a directory:
@@ -119,7 +119,7 @@ test -s "$CRISPOR_GENOME_DIR/$CRISPOR_GENOME_ID/genomeInfo.tab"
 test -s "$CRISPOR_GENOME_DIR/genomeInfo.all.tab"
 ```
 
-Only create a new combined FASTA/GFF3 if the reusable database is missing or verification fails and a new DB must be built. The combined FASTA must include both haplotypes, and the combined GFF3 must include annotations from both haplotypes.
+Check GMAP and CRISPOR independently and build only the missing or incomplete index. Only create a new combined FASTA/GFF3 if the reusable database is missing or verification fails and a new DB must be built. The combined FASTA must include both haplotypes, and the combined GFF3 must include annotations from both haplotypes.
 
 When merging haplotype FASTA/GFF files, avoid duplicate sequence IDs.
 
@@ -251,11 +251,11 @@ Use English filenames and TSV column names to avoid encoding problems.
 7. **Treating paralogs as ordinary off-targets without asking.** Multi-locus hits may be biologically relevant copies; clarify the editing goal.
 8. **Merging haplotype FASTA files without deduplicating sequence IDs.** Duplicate seqids can cause `samtools faidx`, GMAP, and CRISPOR to skip or mis-index sequences.
 9. **Assuming CRISPOR dependencies are on PATH.** Ensure CRISPOR, BWA, and kentUtils (`faToTwoBit`, `twoBitInfo`, `twoBitToFa`) are available before building or reusing a database.
-10. **Rebuilding databases unnecessarily.** Always check `public_data/CRISPR_DB/<genome_name>/` before running long GMAP or CRISPOR indexing jobs.
+10. **Rebuilding databases unnecessarily.** Always check `/mnt/data/public_data/CRISPR_DB/<genome_name>/` before running long GMAP or CRISPOR indexing jobs.
 
 ## Verification Checklist
 
-- [ ] Reusable `public_data/CRISPR_DB/<genome_name>/` database was checked first.
+- [ ] Reusable `/mnt/data/public_data/CRISPR_DB/<genome_name>/` database was checked first.
 - [ ] GMAP database files exist or were built from a deduplicated combined FASTA.
 - [ ] CRISPOR genome files exist or were built from a deduplicated combined FASTA/GFF.
 - [ ] Target gene name was resolved to a target-genome gene ID when needed.

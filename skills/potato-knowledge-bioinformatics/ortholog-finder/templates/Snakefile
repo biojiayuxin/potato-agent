@@ -22,7 +22,7 @@ ANCHOR_SOURCE_LABEL = ANCHOR_CFG.get("synteny_label", "synteny")
 FALLBACK_ENABLED = bool(ANCHOR_CFG.get("fallback_enabled", True))
 FALLBACK_LABEL = ANCHOR_CFG.get("fallback_label", "")
 FALLBACK_MIN_IDENTITY = float(ANCHOR_CFG.get("fallback_min_identity", 90.0))
-ALLOW_CONTAINMENT_MATCH = bool(ANCHOR_CFG.get("allow_containment_match", True))
+ALLOW_CONTAINMENT_MATCH = bool(ANCHOR_CFG.get("allow_containment_match", False))
 
 NO_SUFFIX_CFG = config.get("no_suffix", {}) or {}
 NO_SUFFIX_ENABLED = bool(NO_SUFFIX_CFG.get("enabled", True))

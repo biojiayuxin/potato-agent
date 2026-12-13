@@ -441,9 +441,11 @@ def run_kegg_enrichment(genome: str, input_file: Path, output_file: Path, p_valu
         print("Result rows: 0")
         return
 
+    background_terms = len(pathway2gene)
+    p_values.extend([1.0] * (background_terms - len(results)))
     _, fdr_values, _, _ = multipletests(p_values, alpha=p_value_cutoff, method="fdr_bh")
     results_df = pd.DataFrame(results)
-    results_df["FDR"] = fdr_values
+    results_df["FDR"] = fdr_values[:len(results)]
     all_results = results_df[OUTPUT_COLUMNS].sort_values(["p_value", "Pathway_ID"])
     all_results.to_csv(output_file, sep="\t", index=False)
 

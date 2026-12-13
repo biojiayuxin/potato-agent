@@ -1,6 +1,6 @@
 ---
 name: "slurm-for-long-running-tasks"
-description: "将长时间运行的计算任务提交到 Slurm 后台。提供 submit-job / list-jobs / job-status / cancel-job 四个脚本。内存可根据任务在 2G–20G 间灵活选择，提交前需向用户确认。"
+description: "将长时间运行的计算任务提交到 Slurm 后台，查询作业状态或取消作业。"
 ---
 
 # Slurm for Long-Running Tasks
@@ -15,12 +15,11 @@ description: "将长时间运行的计算任务提交到 Slurm 后台。提供 s
 This host currently has:
 - one partition: `main`
 - one node: `agent-server`
-- max schedulable memory per job: `100G`
 - no Slurm accounting database, so `sacct` history is unavailable
 
 ## Rules
 
-- Use the bundled scripts under `scripts/` instead of hand-writing `sbatch`, `squeue`, `scontrol`, or `scancel`.
+- Use the bundled scripts under `scripts/` to submit, list, inspect, or cancel jobs.
 - Stay in normal-user mode. Do not use `sudo` for job submission or job inspection.
 - Do not cancel a job unless the user explicitly asks to cancel that specific job.
 - If the user has not provided enough resource information for a safe submission, use `scripts/submit-job.sh --print-only ...` first and show the command you plan to submit.
@@ -34,7 +33,7 @@ All scripts are relative to this skill's root directory (`SKILL_DIR`). After loa
 
 - `scripts/submit-job.sh`
   - Submit a job from either `--command` or `--script`
-  - Requires explicit `--time` and `--mem-gb`
+  - Requires explicit `--time`. Omit `--mem-gb` to use the batch script's memory directive or the Slurm default.
   - Defaults to partition `main`, current directory as workdir, and `slurm-%j.out` for stdout/stderr
 
 - `scripts/list-jobs.sh`
@@ -51,6 +50,11 @@ All scripts are relative to this skill's root directory (`SKILL_DIR`). After loa
   - Requires an explicit job ID
   - Use `--yes` only after the user has clearly asked to cancel that job
 
+## 内存申请
+
+- 按输入规模和并发数估算作业在每个节点的平均内存用量，向上取整到 GiB 后用 `--mem-gb` 申请。
+- 提交前查看目标节点 `free -h` 的 `available`（已计入可回收缓存），并用 `scontrol show node <node>` 核对 Slurm 的剩余可分配内存（`RealMemory - AllocMem`）。
+
 ## Workflow
 
 1. Determine whether the user wants to submit, list, inspect, or cancel jobs.
@@ -59,9 +63,7 @@ All scripts are relative to this skill's root directory (`SKILL_DIR`). After loa
    - Prefer `--script` when the user already has a batch script.
    - Use `--command` for straightforward one-liners.
    - If the payload needs multiple shell steps, exports environment variables, or contains `$VARS` that may interact badly with shell quoting or `set -u`, write a small wrapper script and submit with `--script` instead of forcing everything through `--command`.
-   - Require explicit `--time` and `--mem-gb`.
-   - Memory can be chosen flexibly between 2G–20G depending on the task, to avoid blocking the server. Before submitting, confirm the chosen memory with the user.
-   - Respect the 100G per-job memory cap.
+   - Confirm the memory request with the user before submission.
 
 ## Pitfalls
 

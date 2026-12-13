@@ -35,33 +35,13 @@ Edit `config.yaml`.
 
 ## Dependencies
 
-```text
-snakemake
-python3
-java
-bwa
-samtools
-juicer_final.sh or juicer.sh
-generate_site_positions.py
-run-asm-pipeline.sh
-parallel
-lastz  # only for three_d_dna.mode: diploid
-```
-
-```bash
-micromamba create -y -n juicer-3ddna -c conda-forge -c bioconda \
-  python=3.11 openjdk=11 bwa samtools snakemake-minimal \
-  coreutils gawk parallel lastz 3d-dna
-micromamba activate juicer-3ddna
-mkdir -p "$CONDA_PREFIX/share"
-git clone https://github.com/aidenlab/juicer.git "$CONDA_PREFIX/share/juicer"
-```
+Use the shared `juicer-3ddna` environment. Check its commands with `potato-bio-run juicer-3ddna which juicer-cpu run-3d-dna generate_site_positions.py bwa samtools`.
 
 ## Configuration
 
 Edit `config.yaml` for sample names, assembly FASTA paths, Hi-C FASTQ paths, enzyme settings, software paths, threads, 3D-DNA options, and rerun policy.
 
-When the user provides known-good reference scripts, preserve their parameter set exactly unless they explicitly ask for extensions. For a Juicer CPU -> 3D-DNA assembly-style run, `--assembly` already implies early exit and old-style `merged_nodups.txt` creation; do not add `-S early` on top of it. For 3D-DNA, mirror reference-script flags such as `-m haploid -i 15000 -r 0 --mapq 10 --sort-output -g 1000` when those are supplied.
+When the user provides known-good reference scripts, preserve their parameter set exactly unless they explicitly ask for extensions. The shared Juicer CPU uses `-S early` to stop after writing `merged_nodups.txt`. For 3D-DNA, mirror reference-script flags such as `-m haploid -i 15000 -r 0 --mapq 10 --sort-output -g 1000` when those are supplied.
 
 Detailed configurable parameters are intentionally kept in `templates/config.yaml`; the exact execution logic and command construction are in `templates/Snakefile`.
 
@@ -72,8 +52,8 @@ Software paths may be set in `config.yaml`, resolved from supported environment 
 ## Run
 
 ```bash
-snakemake -n -s Snakefile --configfile config.yaml --cores 1 --printshellcmds
-snakemake -s Snakefile --configfile config.yaml --cores 24 --printshellcmds --rerun-incomplete
+potato-bio-run juicer-3ddna snakemake -n -s Snakefile --configfile config.yaml --cores 1 --printshellcmds
+potato-bio-run juicer-3ddna snakemake -s Snakefile --configfile config.yaml --cores 24 --printshellcmds --rerun-incomplete
 ```
 
 Long jobs: submit the same command through Slurm.
@@ -117,12 +97,12 @@ Clean only the failed sample directory.
 ## Checks
 
 ```text
-snakemake -n passes
+snakemake -n -s Snakefile --configfile config.yaml passes
 config.yaml paths edited
 FASTA/R1/R2 non-empty
-juicer_final.sh or juicer.sh exists
+juicer-cpu exists
 generate_site_positions.py exists
-run-asm-pipeline.sh exists
+run-3d-dna exists
 merged_nodups.txt non-empty
 <sample>_HiC.fasta non-empty
 <sample>_HiC.assembly non-empty
@@ -135,7 +115,7 @@ logs checked
 hap1/hap2 separate scaffolding: three_d_dna.mode: haploid
 three_d_dna.mode: diploid requires lastz
 three_d_dna.early_exit: true does not produce final *_HiC outputs
-Juicer --assembly already early-exits and creates old-style merged_nodups for 3D-DNA; -S early is redundant in this mode
+Juicer -S early creates aligned/merged_nodups.txt for 3D-DNA
 Juicer post-alignment merged1/merged30/merged_nodups conversion is partly single-thread AWK-limited, even if samtools is given many threads
 For Luo-Jilin-style reference scripts, preserve the Juicer reference thread count (`-t 24`) unless the user explicitly asks to change resources; do not silently default to 80 threads.
 3D-DNA final outputs are typically <draft_prefix>_HiC.fasta and <draft_prefix>_HiC.assembly; link those rather than assuming <prefix>.final.fasta

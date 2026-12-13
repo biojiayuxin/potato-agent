@@ -13,7 +13,7 @@ def parse_args():
 
 
 def extract_index(info_field):
-    match = re.search(r"DP4=(\d+),(\d+),(\d+),(\d+);", info_field)
+    match = re.search(r"(?:^|;)DP4=(\d+),(\d+),(\d+),(\d+)(?:;|$)", info_field)
     if not match:
         return None
 

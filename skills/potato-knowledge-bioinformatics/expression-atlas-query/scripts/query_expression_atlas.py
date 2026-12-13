@@ -225,9 +225,8 @@ def print_json(payload: dict[str, Any], indent: int) -> None:
 
 def normalize_gene_id(gene_id: str) -> str:
     value = gene_id.strip()
-    match = re.fullmatch(r"DM8C(\d{1,2})G([0-9A-Za-z_-]+)(?:\.(\d+))?", value, re.I)
-    if match:
-        return f"DM8.2_chr{match.group(1).zfill(2)}G{match.group(2)}"
+    if value.upper().startswith(("DM8C", "SOLTU.DM.")):
+        raise ValueError(f"Resolve {value} to a unique DMv8.2 gene ID with potato-gene-search first")
     match = re.fullmatch(r"(DM8(?:\.2)?_chr\d{1,2}G[0-9A-Za-z_-]+)(?:\.\d+)?", value, re.I)
     if match:
         return match.group(1)

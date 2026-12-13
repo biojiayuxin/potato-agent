@@ -20,7 +20,7 @@ hisat2-build -p {THREADS} {GENOME_FASTA} {INDEX_PREFIX}
 
 ### 输出
 
-- `{prefix}.1.ht2` ~ `{prefix}.N.ht2`（数量取决于基因组大小）
+- 同一前缀下完整的 `.1.ht2` 至 `.8.ht2`，或 `.1.ht2l` 至 `.8.ht2l`
 
 ---
 

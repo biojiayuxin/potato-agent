@@ -26,6 +26,8 @@ python3 scripts/gmap_cds_to_genome.py \
   --npaths 1
 ```
 
+Use `--reuse-db` to verify the reference FASTA and recorded index files before reuse. Choose a new `--db-name` for an unrecorded or incomplete index.
+
 Use `--npaths 1` for a best-hit location. Use `--npaths 10` for allele/copy discovery or hap1+hap2 diploid confirmation.
 
 ## Outputs

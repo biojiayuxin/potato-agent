@@ -39,6 +39,7 @@ manifest 会展开为**每个实际 FASTQ 文件一行**，字段包括：
 - `aspera_source`
 - `ftp_url`
 - `bytes`
+- `md5`（ENA 提供时）
 - `layout`
 
 不要根据 paired/single 自己猜文件数；以 ENA 返回的实际文件行为准。
@@ -61,16 +62,7 @@ PARALLEL=6 MAX_RETRIES=3 ASCP_RATE=500m \
   - `failed_files.txt`
   - 每个 FASTQ 的单独日志
 - 如果已有 manifest，可把它作为第 4 个参数传入，避免重复查询 ENA
-- **对大批量、长时间下载任务，启动时优先使用 `nohup + setsid + ... &` 挂到后台，并把 stdout/stderr 重定向到总日志**，避免任务因 OpenClaw 前台执行超时而被杀掉
-
-推荐形式：
-
-```bash
-nohup setsid env PARALLEL=6 MAX_RETRIES=3 ASCP_RATE=500m \
-  bash scripts/download_ena_fastq_aspera.sh \
-  runs.tsv fastq_ena logs_ena_fastq logs_ena_fastq/ena_fastq_manifest.tsv \
-  >> logs_ena_fastq/download_all_ena_aspera.nohup.log 2>&1 < /dev/null &
-```
+- 批量下载通过 `slurm-for-long-running-tasks` 提交，作业脚本中使用下载脚本的绝对路径。
 
 如本机没有自动识别到 Aspera，可显式设置：
 
@@ -150,7 +142,7 @@ PARALLEL=1 MAX_RETRIES=5 RETRY_SLEEP=20 \
    ```
    HTTPS 完成后必须比较临时文件大小与 manifest bytes，一致才 `mv` 为最终 FASTQ。
 4. Slurm 提交前做：`bash -n`、`python3 -m py_compile verify_missing.py`、`DRY_RUN=1 bash download_missing_fastq.sh`、`submit-job.sh --print-only ...`。
-4. 提交 Slurm 时优先使用 `slurm-user-jobs/scripts/submit-job.sh --script ...`，不要用复杂 `--command`；提交后用 `list-jobs.sh` 和 `job-status.sh JOBID` 确认 `RUNNING/PENDING`，并汇报日志路径。
+4. 提交 Slurm 时优先使用 `slurm-for-long-running-tasks/scripts/submit-job.sh --script ...`，不要用复杂 `--command`；提交后用 `list-jobs.sh` 和 `job-status.sh JOBID` 确认 `RUNNING/PENDING`，并汇报日志路径。
 5. 在重跑补下载前，先把旧的 retry 目录日志和状态文件归档一份；许多补下载脚本会在启动时清空/重建 `downloaded_files.txt`、`failed_files.txt` 和主日志，直接复跑会丢失上一次 job 的诊断痕迹。
 6. 判断 Slurm 补下载是否完成时，不要只看 `downloaded_files.txt`/`failed_files.txt` 的行数；某些并发/包装脚本场景下这些汇总文件可能为空，但 `status/*.done`、主日志 `[OK]`/`[DONE]`、Slurm stderr、manifest 文件大小核对才是更可靠依据。最小核对组合：`list-jobs.sh` 确认任务已离队；统计 `status/*.done` 与 retry manifest 行数一致；`status/*.fail` 为 0；按 manifest `bytes` 逐行检查目标 FASTQ 存在且大小一致；检查没有 `.partial`/`.aspera-ckpt` 残留。
 7. 如果本目录找不到 `ascp` 或 key，可搜索旧下载目录中已解包/安装的 Aspera 组件。不要只找 Connect DSA key，优先找 SDK 版 `ascp` + SDK bypass key：
@@ -180,11 +172,11 @@ PARALLEL=1 MAX_RETRIES=5 RETRY_SLEEP=20 \
 
 ```bash
 python3 scripts/verify_ena_fastq_download.py \
-  logs_ena_fastq/ena_fastq_manifest.tsv fastq_ena --json
+  logs_ena_fastq/ena_fastq_manifest.tsv fastq_ena --strict --json
 ```
 
 重点检查：
-- `expected_count == existing_count`
+- `expected_count == existing_count` 且 `invalid_count == 0`
 - `missing_count == 0`
 - `partial_count == 0`
 - `ckpt_count == 0`
@@ -204,7 +196,7 @@ run_accession,fastq_aspera,fastq_ftp,fastq_bytes,fastq_md5,library_layout
 然后生成文件级 manifest，推荐字段：
 
 ```text
-run_accession sample_name mate filename aspera_source ftp_url bytes md5 layout
+run_accession sample_name mate filename aspera_source ftp_url bytes layout md5
 ```
 
 大批量核查建议生成独立目录，例如：
@@ -247,7 +239,7 @@ run_accession sample_name mate filename aspera_source ftp_url bytes md5 layout
    - 主日志如出现 `[DONE]` 只表示脚本结束，不代表全部成功；仍需看 `failed_files.txt` 和 manifest 完整性核对；
    - 补下载目录可能只有 retry manifest 或单个 HTTPS/curl 日志，必须确认是否有成功完成记录。
 6. 同时检查是否仍在运行：
-   - Slurm 队列用 `slurm-user-jobs` 技能的 `scripts/list-jobs.sh`；
+   - Slurm 队列用 `slurm-for-long-running-tasks` 技能的 `scripts/list-jobs.sh`；
    - 当前用户进程可查 `download_ena_fastq|ascp|curl|wget|prefetch|fasterq|<任务目录名>`。
 7. 汇报时给出：预期文件数/已存在文件数/缺失数/大小不匹配数/partial 或 ckpt 数、未完成 run 清单、是否仍有进程在跑、是否可进入下游分析。
 

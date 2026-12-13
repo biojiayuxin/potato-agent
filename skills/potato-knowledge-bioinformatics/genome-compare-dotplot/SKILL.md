@@ -22,11 +22,11 @@ metadata:
 ## 依赖要求
 
 - `nucmer` / `show-coords` / `mummerplot`（来自 MUMmer4）
-- `gnuplot`（mummerplot 的绘图后端，需单独安装）
+- `gnuplot`（mummerplot 的绘图后端）
 - `python3`（Snakemake 运行）
 - `snakemake`
 
-本服务器上 `syri_env` 环境已包含以上所有工具，可直接 `micromamba activate syri_env` 使用。若新建环境，注意 MUMmer4 包未必自动带 gnuplot，需手动安装。
+生产环境使用 `potato-bio-run syri-plotsr` 启动流程。
 
 ## 模板文件
 
@@ -95,7 +95,7 @@ mummerplot:
 - `nucmer.match_mode`
   - `--maxmatch`：默认；保留所有 maximal exact matches，适合观察重复、多拷贝和异位同源信号。
   - `--mum`：图更干净，但会丢失重复区信号。
-  - `--mumreference`：只使用 reference 中唯一匹配。
+  - `match_mode: ""`：只使用 reference 中唯一匹配。
 - `nucmer.minmatch` (`-l`)：最小 exact match 长度。大基因组建议从 `100` 开始。
 - `nucmer.mincluster` (`-c`)：最小 cluster 长度。默认模板使用 `500` 减少碎片信号。
 - `nucmer.maxgap` (`-g`)：cluster 内相邻 match 的最大间距。默认 `1000`。
@@ -108,13 +108,13 @@ mummerplot:
 
 ```bash
 cd "$WORK"
-snakemake -n all --cores 1 --printshellcmds
+potato-bio-run syri-plotsr snakemake -n all --cores 1 --printshellcmds
 ```
 
 确认无误后运行：
 
 ```bash
-snakemake all --cores 20 --printshellcmds --rerun-incomplete
+potato-bio-run syri-plotsr snakemake all --cores 20 --printshellcmds --rerun-incomplete
 ```
 
 大基因组建议用 Slurm 提交 Snakemake 命令；提交前先加载 `slurm-for-long-running-tasks` 技能。

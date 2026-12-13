@@ -4,17 +4,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 
-need_cmd sbatch
-
 usage() {
   cat <<'EOF'
 Usage:
-  submit-job.sh --job-name NAME --cpus N --mem-gb N --time TIME --command 'cmd'
-  submit-job.sh --job-name NAME --cpus N --mem-gb N --time TIME --script job.slurm
+  submit-job.sh --job-name NAME --time TIME [--mem-gb N] --command 'cmd'
+  submit-job.sh --job-name NAME --time TIME [--mem-gb N] --script job.slurm
 
 Required:
   --job-name NAME       Slurm job name
-  --mem-gb N            Memory request in GiB (2–100)
   --time TIME           Slurm time limit, e.g. 02:00:00 or 1-00:00:00
 
 Exactly one of:
@@ -22,7 +19,8 @@ Exactly one of:
   --script PATH         Submit an existing batch script
 
 Optional:
-  --cpus N              CPUs per task, default 1
+  --cpus N              CPUs per task (command default: 1; script default: inherit)
+  --mem-gb N            Memory per node in GiB (default: use batch script or Slurm settings)
   --partition NAME      Partition name, default main
   --workdir PATH        Working directory, default current directory
   --output PATH         Stdout path, default WORKDIR/slurm-%j.out
@@ -33,7 +31,7 @@ EOF
 }
 
 job_name=""
-cpus=1
+cpus=""
 mem_gb=""
 time_limit=""
 partition="$SLURM_DEFAULT_PARTITION"
@@ -53,11 +51,13 @@ while [[ $# -gt 0 ]]; do
       ;;
     --cpus)
       [[ $# -ge 2 ]] || die "--cpus requires a value"
+      is_positive_int "$2" || die "--cpus must be a positive integer"
       cpus="$2"
       shift 2
       ;;
     --mem-gb)
       [[ $# -ge 2 ]] || die "--mem-gb requires a value"
+      is_positive_int "$2" || die "--mem-gb must be a positive integer"
       mem_gb="$2"
       shift 2
       ;;
@@ -112,9 +112,6 @@ done
 
 [[ -n "$job_name" ]] || die "--job-name is required"
 [[ -n "$time_limit" ]] || die "--time is required"
-[[ -n "$mem_gb" ]] || die "--mem-gb is required"
-is_positive_int "$cpus" || die "--cpus must be a positive integer"
-is_positive_int "$mem_gb" || die "--mem-gb must be a positive integer"
 
 if [[ -n "$command_string" && -n "$script_path" ]]; then
   die "choose only one of --command or --script"
@@ -122,9 +119,6 @@ fi
 if [[ -z "$command_string" && -z "$script_path" ]]; then
   die "one of --command or --script is required"
 fi
-
-mem_mb=$((mem_gb * 1024))
-(( mem_mb <= SLURM_MAX_MEM_MB )) || die "--mem-gb exceeds cluster limit of 100 GiB"
 
 workdir="$(abs_path "$workdir")"
 [[ -d "$workdir" ]] || die "workdir does not exist: $workdir"
@@ -142,12 +136,18 @@ sbatch_args=(
   "--parsable"
   "--partition=$partition"
   "--job-name=$job_name"
-  "--cpus-per-task=$cpus"
-  "--mem=$mem_mb"
   "--time=$time_limit"
   "--chdir=$workdir"
   "--output=$output"
 )
+
+if [[ -n "$cpus" || -n "$command_string" ]]; then
+  sbatch_args+=("--cpus-per-task=${cpus:-1}")
+fi
+
+if [[ -n "$mem_gb" ]]; then
+  sbatch_args+=("--mem=${mem_gb}G")
+fi
 
 if [[ -n "$error_file" ]]; then
   sbatch_args+=("--error=$error_file")
@@ -169,6 +169,7 @@ if (( print_only )); then
   exit 0
 fi
 
+need_cmd sbatch
 submit_out="$(sbatch "${sbatch_args[@]}")"
 job_id="${submit_out%%;*}"
 

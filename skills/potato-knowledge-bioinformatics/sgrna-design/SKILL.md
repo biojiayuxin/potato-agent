@@ -1,6 +1,6 @@
 ---
 name: sgrna-design
-description: 使用 CRISPOR 进行 CRISPR/Cas9 基因敲除 sgRNA 设计。运行时先检查 public_data/CRISPR_DB/<genome_name>/ 是否已有可复用 CRISPOR 数据库；若无，则告知用户需要构建且耗时较长，并通过 Slurm 后台任务构建数据库。
+description: 使用 CRISPOR 进行 CRISPR/Cas9 基因敲除 sgRNA 设计。运行时先检查 /mnt/data/public_data/CRISPR_DB/<genome_name>/ 是否已有可复用 CRISPOR 数据库；若无，则告知用户需要构建且耗时较长，并通过 Slurm 后台任务构建数据库。
 version: 2.5.1
 metadata:
   hermes:
@@ -19,7 +19,7 @@ metadata:
 运行任何 sgRNA 设计前，先检查是否已有可复用的 CRISPOR 基因组数据库，避免重复建库：
 
 ```text
-public_data/CRISPR_DB/<genome_name>/
+/mnt/data/public_data/CRISPR_DB/<genome_name>/
 ```
 
 如果存在对应数据库且基本验证通过，直接复用；如果不存在，先告诉用户需要创建数据库，通常可能耗时较长。实际创建数据库时，必须优先使用 Slurm 后台任务，不要在前台阻塞会话。
@@ -38,7 +38,7 @@ slurm-for-long-running-tasks
 
 执行前确认或推断：
 
-1. `<genome_name>`：目标基因组/材料名称，用于查找 `public_data/CRISPR_DB/<genome_name>/`。
+1. `<genome_name>`：目标基因组/材料名称，用于查找 `/mnt/data/public_data/CRISPR_DB/<genome_name>/`。
 2. 目标基因 ID 或目标区域坐标。
 3. 若需要新建数据库：
    - genome FASTA；
@@ -52,7 +52,7 @@ slurm-for-long-running-tasks
 默认数据库根目录：
 
 ```bash
-CRISPR_DB_ROOT=${CRISPR_DB_ROOT:-public_data/CRISPR_DB}
+CRISPR_DB_ROOT=${CRISPR_DB_ROOT:-/mnt/data/public_data/CRISPR_DB}
 CRISPR_DB="$CRISPR_DB_ROOT/<genome_name>"
 CRISPOR_GENOME_DIR="$CRISPR_DB/crispor"
 CRISPOR_GENOME_ID="<crispor_genome_id>"
@@ -61,7 +61,7 @@ CRISPOR_GENOME_ID="<crispor_genome_id>"
 推荐布局：
 
 ```text
-public_data/CRISPR_DB/<genome_name>/
+/mnt/data/public_data/CRISPR_DB/<genome_name>/
 └── crispor/
     ├── genomeInfo.all.tab
     └── <crispor_genome_id>/
@@ -97,7 +97,7 @@ crispor --genomeDir "$CRISPOR_GENOME_DIR" "$CRISPOR_GENOME_ID" \
 
 ## Step 2 — 如果数据库不存在，先告知用户并用 Slurm 建库
 
-如果 `public_data/CRISPR_DB/<genome_name>/crispor/` 下没有可复用数据库，先明确告诉用户：
+如果 `/mnt/data/public_data/CRISPR_DB/<genome_name>/crispor/` 下没有可复用数据库，先明确告诉用户：
 
 ```text
 没有找到可复用的 CRISPOR database，需要先创建数据库。该步骤可能耗时较长；我会提交 Slurm 后台任务执行。如果页面响应中断，请后续要求我继续该任务，我会先检查 Slurm 状态和已有输出，而不是直接重建。
@@ -242,7 +242,7 @@ guide+PAM  locus  intended_alleles  off_target_summary  activity_scores  reason
 
 ## 常见问题
 
-1. **重复建库。** 运行前必须先查 `public_data/CRISPR_DB/<genome_name>/crispor/`。
+1. **重复建库。** 运行前必须先查 `/mnt/data/public_data/CRISPR_DB/<genome_name>/crispor/`。
 2. **前台建库阻塞会话。** CRISPOR 建库要用 Slurm 后台任务。
 3. **中断后盲目重跑。** 继续任务时先查 Slurm 状态、日志和数据库文件。
 4. **`--genomeDir` 用错。** CRISPOR 运行目录必须是包含 `genomeInfo.all.tab` 和 `<crispor_genome_id>/` 的目录。
@@ -251,7 +251,7 @@ guide+PAM  locus  intended_alleles  off_target_summary  activity_scores  reason
 
 ## 验证清单
 
-- [ ] 已先检查 `public_data/CRISPR_DB/<genome_name>/crispor/`。
+- [ ] 已先检查 `/mnt/data/public_data/CRISPR_DB/<genome_name>/crispor/`。
 - [ ] 若 CRISPOR 数据库存在，已通过必要文件检查或 smoke test。
 - [ ] 若 CRISPOR 数据库不存在，已告知用户需要建库、耗时较长和中断后继续方式。
 - [ ] 新建 CRISPOR 数据库已通过 Slurm 后台任务提交，而不是前台执行。

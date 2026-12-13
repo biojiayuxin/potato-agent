@@ -1,6 +1,6 @@
 ---
 name: domain-annotation-query
-description: 查询 PotatoOmics 已有蛋白结构域、InterPro/GO 和转录因子注释，支持已发布全部基因组的精确或批量 ID 查询、结构域组合筛选及表格导出。通过当前部署的公开 API 访问，无需登录；不用于基因结构预测或重新注释。
+description: 查询 PotatoOmics 已有蛋白结构域、InterPro/GO 和转录因子注释，支持已发布全部基因组的精确或批量 ID 查询、结构域组合筛选及表格导出。通过 Potato Agent 公开 API 访问，无需登录；不用于基因结构预测或重新注释。
 version: 1.2.0
 author: Potato Agent
 license: MIT
@@ -14,13 +14,8 @@ prerequisites:
 
 # Domain Annotation Query
 
-使用当前部署的公开只读 API 查询已有的蛋白结构域注释和 TF 鉴定。
-页面路径为 `/functional-annotation`，API 路径为 `/api/genome-annotations`，均相对于当前站点。
+通过 `https://potato-agent.ynnu.edu.cn/api/genome-annotations` 查询已发布的蛋白结构域注释和 TF 鉴定结果。
 脚本只依赖 Python 标准库。不要抓取网页、直接打开服务器 SQLite、读取用户工作目录或重新运行注释。
-
-页面的 “Ask Potato Agent” 提供简短示例，不附带当前筛选、选择或站点地址。
-运行脚本前，按文末“部署地址”配置当前站点；上下文明确提供站点地址时，
-用 `--base-url` 指定，确保查询和导出来自同一部署。
 
 ## 何时使用
 
@@ -159,17 +154,3 @@ python3 "${HERMES_SKILL_DIR}/scripts/query_domain_annotations.py" export \
 普通查询输出 `{"api_url":"实际 URL","data":{…API 响应…}}`；导出输出路径和元数据。
 HTTP 400/422 表示参数不正确，404 表示指定记录不存在，409 表示版本不一致，503 表示数据暂不可用。
 遇到错误报告真实状态；不要猜测注释，也不要回退读取未经发布的本地表格。
-
-## 部署地址
-
-脚本将 `/api/genome-annotations` 拼接到当前部署的站点地址，不内置域名或服务器 IP。
-Python HTTP 客户端没有浏览器的当前站点上下文，地址按以下优先级读取：
-
-1. 命令行 `--base-url`（显式提供目标部署地址）。
-2. `POTATO_DOMAIN_ANNOTATIONS_BASE_URL`；兼容旧变量 `POTATO_GENOME_ANNOTATIONS_BASE_URL`。
-3. 部署环境变量 `INTERFACE_PUBLIC_BASE_URL`。
-4. 技能根目录的 `api-base-url.txt`，只写实际站点根地址；文件位置相对于脚本解析，不依赖工作目录。
-
-支持站点根地址、`/functional-annotation` 页面地址或 `/api/genome-annotations` API 根地址。
-部署配置文件不提交到代码仓库。迁移部署时由目标环境提供地址；未配置时脚本报错，
-不要猜测地址或使用开发服务器地址回退。不需要 API key 或 Potato Agent 登录凭证。

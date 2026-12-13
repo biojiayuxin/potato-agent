@@ -24,7 +24,7 @@ metadata:
    本地保存位置：
 
    ```text
-   /mnt/data/public_data/Genomes/Other_species/Maize/
+   /mnt/data/public_data/Other_species_genomes/Maize/
    ```
 
 2. **查找基因功能描述时，先用 MaizeGDB 本地数据把基因名解析到基因号，再查功能描述。**
@@ -33,7 +33,7 @@ metadata:
 3. 完整数据来源、下载命令、文件清单和注意事项见：
 
    ```text
-   /mnt/data/public_data/Genomes/Other_species/Maize/README.md
+   /mnt/data/public_data/Other_species_genomes/Maize/README.md
    ```
 
 ## 常用本地文件
@@ -52,7 +52,7 @@ metadata:
 ## 推荐查询流程
 
 ```bash
-cd /mnt/data/public_data/Genomes/Other_species/Maize
+cd /mnt/data/public_data/Other_species_genomes/Maize
 
 # 1) 基因名/经典 locus → NAM 5.0 基因号
 awk -F '\t' 'BEGIN{IGNORECASE=1} NR>1 && $2=="o2" {print $1"\t"$2}' \

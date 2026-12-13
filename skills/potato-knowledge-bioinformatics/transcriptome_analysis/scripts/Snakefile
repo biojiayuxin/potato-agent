@@ -4,6 +4,7 @@
 # ============================================================
 
 import os
+from pathlib import Path
 
 # 加载配置文件
 configfile: "config.yaml"
@@ -20,19 +21,37 @@ FASTP_EXTRA = config.get("fastp_extra", "")
 FASTP_TIMEOUT = config.get("fastp_timeout", "3h")
 FASTP_KILL_AFTER = config.get("fastp_kill_after", "5m")
 
-# 索引处理逻辑
-# 如果提供了 hisat2_index_prefix 且文件存在，则使用它；
-# 否则，从 genome_fasta 构建。
-GENOME_FASTA = os.path.abspath(config["genome_fasta"]) if "genome_fasta" in config else ""
 INDEX_PREFIX = config.get("hisat2_index_prefix", "01-hisat2/index/genome")
+GENOME_FASTA = config.get("genome_fasta") or ""
+
+
+def index_parts(extension):
+    return [f"{INDEX_PREFIX}.{n}.{extension}" for n in range(1, 9)]
+
+
+for extension in ("ht2", "ht2l"):
+    INDEX_FILES = index_parts(extension)
+    if all(Path(p).is_file() and Path(p).stat().st_size for p in INDEX_FILES):
+        BUILD_INDEX = False
+        break
+else:
+    if not GENOME_FASTA or not Path(GENOME_FASTA).is_file():
+        raise ValueError("Provide a complete HISAT2 index (.1–8.ht2 or .1–8.ht2l) or a genome_fasta file")
+    if any(Path(p).is_file() and not Path(p).stat().st_size
+           for ext in ("ht2", "ht2l") for p in index_parts(ext)):
+        raise ValueError("Empty HISAT2 index component; choose a clean prefix for the rebuild")
+    BUILD_INDEX = True
+    # Select a large index explicitly for references approaching the 4 GiB limit.
+    extension = "ht2l" if Path(GENOME_FASTA).stat().st_size >= 4_000_000_000 else "ht2"
+    INDEX_FILES = index_parts(extension)
+LARGE_INDEX = "--large-index" if extension == "ht2l" else ""
 
 # ============================================================
 # 目标规则
 # ============================================================
 rule all:
     input:
-        # 索引标记文件
-        "01-hisat2/.hisat2_index.done",
+        INDEX_FILES,
         # QC 结果
         expand("00-fastp/{sample}_R1.fq.gz", sample=SAMPLES),
         # 比对结果
@@ -48,32 +67,17 @@ rule all:
 
 # ============================================================
 # 步骤0：构建 HISAT2 索引
-# 使用标记文件而非具体索引文件，避免文件数量不确定的问题
-# ============================================================
-rule hisat2_index:
-    input:
-        fasta = GENOME_FASTA if GENOME_FASTA else []  # 可为空（用户已有索引）
-    output:
-        touch("01-hisat2/.hisat2_index.done")
-    threads: THREADS
-    log:
-        "logs/hisat2_index.log"
-    params:
-        index = INDEX_PREFIX
-    shell:
-        """
-        mkdir -p $(dirname {params.index})
-        # 如果索引文件已存在，跳过构建
-        if [ -f "{params.index}.1.ht2" ]; then
-            echo "[INFO] 索引已存在，跳过构建" > {log}
-        elif [ -n "{input.fasta}" ] && [ -f "{input.fasta}" ]; then
-            # 从 FASTA 构建
-            hisat2-build -p {threads} {input.fasta} {params.index} > {log} 2>&1
-        else
-            echo "[ERROR] 未找到索引文件且未提供 genome_fasta" >&2
-            exit 1
-        fi
-        """
+if BUILD_INDEX:
+    rule hisat2_index:
+        input:
+            fasta=GENOME_FASTA
+        output:
+            [ensure(p, non_empty=True) for p in INDEX_FILES]
+        threads: THREADS
+        log:
+            "logs/hisat2_index.log"
+        shell:
+            "hisat2-build {LARGE_INDEX} -p {threads} {input.fasta:q} {INDEX_PREFIX:q} > {log:q} 2>&1"
 
 # ============================================================
 # 步骤1：原始数据质控（fastp）
@@ -111,7 +115,7 @@ rule hisat2_align:
     input:
         r1 = "00-fastp/{sample}_R1.fq.gz",
         r2 = "00-fastp/{sample}_R2.fq.gz",
-        idx = "01-hisat2/.hisat2_index.done"  # 依赖索引标记文件
+        idx = INDEX_FILES
     output:
         bam = "01-hisat2/{sample}_hisat.sort.bam",
         bai = "01-hisat2/{sample}_hisat.sort.bam.bai"
@@ -120,7 +124,7 @@ rule hisat2_align:
         index = INDEX_PREFIX
     shell:
         """
-        hisat2 -p {threads} -x {params.index} \
+        hisat2 {LARGE_INDEX} -p {threads} -x {params.index} \
                -1 {input.r1} -2 {input.r2} \
                -S 01-hisat2/{wildcards.sample}.sam
 

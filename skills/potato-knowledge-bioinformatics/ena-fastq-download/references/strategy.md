@@ -4,7 +4,7 @@
 
 批量下载一串 `SRR/ERR/DRR` 时，优先走：
 
-1. 用 ENA Portal API 查询每个 run 的 `fastq_aspera / fastq_ftp / fastq_bytes`
+1. 用 ENA Portal API 查询每个 run 的 `fastq_aspera / fastq_ftp / fastq_bytes / fastq_md5`
 2. 把结果展开成**每个实际 FASTQ 文件一行**的 manifest
 3. 用 Aspera `ascp -k1` 批量下载
 4. 对失败项单独重试
@@ -33,24 +33,9 @@ manifest 必须是一行一个实际文件，而不是一行一个 run。
 - 有些 run 虽然 `library_layout=PAIRED`，但 ENA 实际只返回 1 个 FASTQ
 - 是否 `_1/_2`，要以 ENA 返回的实际链接数为准，不能靠名字或 layout 猜
 
-### 3. 长任务用 `nohup + setsid + ... &` 挂后台
+### 3. 提交长任务
 
-对于大批量 FASTQ 下载，任务常常会运行很久。
-如果是在 OpenClaw 这类会管理前台执行超时的环境里启动，优先用 `nohup + setsid + ... &` 把下载脚本挂到后台，并把 stdout/stderr 统一重定向到总日志，避免前台执行超时后任务被杀掉。
-
-推荐形式：
-
-```bash
-nohup setsid env PARALLEL=6 MAX_RETRIES=3 ASCP_RATE=500m \
-  bash scripts/download_ena_fastq_aspera.sh \
-  runs.tsv fastq_ena logs_ena_fastq logs_ena_fastq/ena_fastq_manifest.tsv \
-  >> logs_ena_fastq/download_all_ena_aspera.nohup.log 2>&1 < /dev/null &
-```
-
-这样做的好处：
-- 下载任务脱离当前前台会话
-- 总日志集中到一个文件里，便于追踪
-- 即使任务很长，也不容易因 OpenClaw 前台 exec 超时被中断
+通过 `slurm-for-long-running-tasks` 提交下载作业，记录作业 ID 和日志路径。
 
 ### 4. 用 per-run 目录组织输出
 

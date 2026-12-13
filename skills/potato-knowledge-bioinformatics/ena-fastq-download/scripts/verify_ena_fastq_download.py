@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import csv
+import hashlib
 import json
 import subprocess
 import sys
@@ -14,7 +15,7 @@ def build_argparser():
     p.add_argument('manifest', help='Manifest TSV built by build_ena_fastq_manifest.py')
     p.add_argument('out_dir', help='FASTQ output directory')
     p.add_argument('--json', action='store_true', help='Print JSON instead of text summary')
-    p.add_argument('--strict', action='store_true', help='Exit non-zero if missing files or leftovers exist')
+    p.add_argument('--strict', action='store_true', help='Exit non-zero if missing, mismatched files or leftovers exist')
     return p
 
 
@@ -29,13 +30,24 @@ def main():
         raise SystemExit(f'out_dir not found: {out_dir}')
 
     expected = []
+    missing = []
+    invalid = []
     with manifest.open() as f:
-        reader = csv.DictReader(f, delimiter='\t')
-        for row in reader:
-            expected.append(out_dir / row['run_accession'] / row['filename'])
-
-    existing = [p for p in expected if p.is_file() and p.stat().st_size > 0]
-    missing = [str(p) for p in expected if not (p.is_file() and p.stat().st_size > 0)]
+        for row in csv.DictReader(f, delimiter='\t'):
+            path = out_dir / row['run_accession'] / row['filename']
+            expected.append(path)
+            if not path.is_file() or path.stat().st_size == 0:
+                missing.append(str(path))
+                continue
+            if row.get('bytes') and path.stat().st_size != int(row['bytes']):
+                invalid.append(str(path))
+                continue
+            md5 = row.get('md5') or row.get('fastq_md5')
+            if md5:
+                with path.open('rb') as data:
+                    digest = hashlib.file_digest(data, 'md5').hexdigest()
+                if digest != md5.lower():
+                    invalid.append(str(path))
     partials = sorted(str(p) for p in out_dir.rglob('*.partial'))
     ckpts = sorted(str(p) for p in out_dir.rglob('*.aspera-ckpt'))
     final_bytes = sum(p.stat().st_size for p in expected if p.is_file())
@@ -47,7 +59,9 @@ def main():
 
     result = {
         'expected_count': len(expected),
-        'existing_count': len(existing),
+        'existing_count': len(expected) - len(missing),
+        'invalid_count': len(invalid),
+        'invalid': invalid,
         'missing_count': len(missing),
         'missing': missing,
         'final_fastq_bytes': final_bytes,
@@ -71,12 +85,15 @@ def main():
         print(f"du_sh_out_dir\t{result['du_sh_out_dir']}")
         print(f"partial_count\t{result['partial_count']}")
         print(f"ckpt_count\t{result['ckpt_count']}")
+        print(f"invalid_count\t{len(invalid)}")
+        for item in invalid:
+            print(item)
         if result['missing_count']:
             print('missing_files')
             for item in result['missing']:
                 print(item)
 
-    if args.strict and (result['missing_count'] or result['partial_count'] or result['ckpt_count']):
+    if args.strict and (not expected or invalid or result['missing_count'] or result['partial_count'] or result['ckpt_count']):
         sys.exit(1)
 
 

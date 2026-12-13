@@ -63,43 +63,19 @@ Only proceed to OrthoFinder when input cleaning has zero blocking errors.
 
 ## OrthoFinder Environment
 
-Prefer an existing OrthoFinder on `PATH`. If it is missing, create a dedicated environment. Put the environment `bin` first in `PATH` because some OrthoFinder wrappers use `/usr/bin/env python3`.
-
 ```bash
-ENV="${ORTHOFINDER_ENV:-$HOME/.micromamba/envs/orthofinder}"
-
-if ! command -v orthofinder >/dev/null 2>&1 && [ ! -x "$ENV/bin/orthofinder" ]; then
-  if command -v micromamba >/dev/null 2>&1; then
-    micromamba create -y -p "$ENV" -c conda-forge -c bioconda orthofinder
-  elif command -v mamba >/dev/null 2>&1; then
-    mamba create -y -p "$ENV" -c conda-forge -c bioconda orthofinder
-  elif command -v conda >/dev/null 2>&1; then
-    conda create -y -p "$ENV" -c conda-forge -c bioconda orthofinder
-  else
-    echo "ERROR: orthofinder is missing and no micromamba/mamba/conda was found" >&2
-    exit 1
-  fi
-fi
-
-export PATH="$ENV/bin:$PATH"
-orthofinder -v
-mcl --version || true
-diamond version || diamond --version || true
-python3 - <<'PY'
-import sklearn, Bio
-print('sklearn', sklearn.__version__)
-print('biopython', Bio.__version__)
-PY
+potato-bio-run orthofinder orthofinder -v
+potato-bio-run orthofinder diamond version
+potato-bio-run orthofinder mcl --version
+potato-bio-run orthofinder python -c "import sklearn, Bio"
 ```
-
-If OrthoFinder is already installed outside `$ENV`, adjust `ENV` or `PATH` so `command -v orthofinder` and `command -v python3` point to a compatible environment.
 
 ## Run Mode
 
 Default full run:
 
 ```bash
-orthofinder -f "$WORK/01_orthofinder_input_clean" \
+potato-bio-run orthofinder orthofinder -f "$WORK/01_orthofinder_input_clean" \
   -o "$WORK/02_orthofinder_run/orthofinder_full" \
   -t 32 -a 32
 ```
@@ -107,7 +83,7 @@ orthofinder -f "$WORK/01_orthofinder_input_clean" \
 Orthogroups-only run:
 
 ```bash
-orthofinder -f "$WORK/01_orthofinder_input_clean" \
+potato-bio-run orthofinder orthofinder -f "$WORK/01_orthofinder_input_clean" \
   -o "$WORK/02_orthofinder_run/orthofinder_orthogroups_only" \
   -t 80 -a 80 -og
 ```
@@ -129,7 +105,6 @@ Example payload at `$WORK/scripts/run_orthofinder.sh`:
 set -euo pipefail
 
 WORK=/path/to/workdir
-ENV="${ORTHOFINDER_ENV:-$HOME/.micromamba/envs/orthofinder}"
 INPUT="$WORK/01_orthofinder_input_clean"
 OUT_PARENT="$WORK/02_orthofinder_run"
 RUN_NAME=orthofinder_orthogroups_only
@@ -148,7 +123,6 @@ if [ -e "$OUT" ]; then
   fi
 fi
 
-export PATH="$ENV/bin:$PATH"
 export OMP_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1
 export MKL_NUM_THREADS=1
@@ -158,16 +132,14 @@ export TMPDIR="$WORK/tmp"
 {
   echo "started: $(date '+%F %T')"
   echo "host: $(hostname)"
-  echo "orthofinder: $(command -v orthofinder)"
-  echo "python3: $(command -v python3)"
-  orthofinder -v
+  potato-bio-run orthofinder orthofinder -v
   echo "input_files: $(find "$INPUT" -maxdepth 1 -type f -name '*.fa' | wc -l)"
   echo "input_sequences: $(grep -h '^>' "$INPUT"/*.fa | wc -l)"
   echo "command: orthofinder -f $INPUT -o $OUT -t $THREADS -a $THREADS -og"
 } | tee "$LOG/orthofinder.preflight.log"
 
 set +e
-orthofinder -f "$INPUT" -o "$OUT" -t "$THREADS" -a "$THREADS" -og \
+potato-bio-run orthofinder orthofinder -f "$INPUT" -o "$OUT" -t "$THREADS" -a "$THREADS" -og \
   2>&1 | tee "$LOG/orthofinder.run.log"
 status=${PIPESTATUS[0]}
 set -e

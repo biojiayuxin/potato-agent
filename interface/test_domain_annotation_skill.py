@@ -6,9 +6,6 @@ import hashlib
 import importlib.util
 import io
 import json
-import shutil
-import subprocess
-import sys
 import threading
 import urllib.error
 import urllib.parse
@@ -26,14 +23,6 @@ skill = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(skill)
 
 
-@pytest.fixture(autouse=True)
-def isolated_deployment(monkeypatch, tmp_path):
-    for name in ("POTATO_DOMAIN_ANNOTATIONS_BASE_URL", "POTATO_GENOME_ANNOTATIONS_BASE_URL",
-                 "INTERFACE_PUBLIC_BASE_URL"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(skill, "INSTALL_BASE_URL_FILE", tmp_path / "api-base-url.txt")
-
-
 def export_zip() -> bytes:
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -43,7 +32,7 @@ def export_zip() -> bytes:
 
 
 @pytest.fixture
-def api_server():
+def api_server(monkeypatch):
     requests = []
     state = {"zip": export_zip(), "type": "application/zip", "status": 200}
 
@@ -78,7 +67,8 @@ def api_server():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_port}", requests, state
+        monkeypatch.setattr(skill, "API_ROOT", f"http://127.0.0.1:{server.server_port}/api/genome-annotations")
+        yield requests, state
     finally:
         server.shutdown()
         server.server_close()
@@ -86,13 +76,13 @@ def api_server():
 
 
 def test_query_preserves_exact_ids_and_reports_and_sends_combined_filters(api_server, tmp_path, capsys):
-    site, requests, _ = api_server
+    requests, _ = api_server
     ids = tmp_path / "ids.txt"
     ids.write_text("Gene.1\nTranscript.1; UP0000123,Absent\nGene.1", encoding="utf-8")
     assert skill.main(["query", "--ids-file", str(ids), "--all-assemblies", "--view", "transcripts",
                        "--signature", "PF03106", "--signature", "PF00001", "--domain-match", "all",
                        "--tf-family", "WRKY", "--tf-grade", "C", "--conflict", "any",
-                       "--limit", "1", "--offset", "2", "--base-url", site]) == 0
+                       "--limit", "1", "--offset", "2"]) == 0
     method, path, body = requests[0]
     assert (method, path) == ("POST", "/api/genome-annotations/query")
     assert body["assemblyIds"] == []
@@ -106,10 +96,10 @@ def test_query_preserves_exact_ids_and_reports_and_sends_combined_filters(api_se
 
 
 def test_client_supports_full_catalog_extraction_errors_and_large_offsets(api_server):
-    site, requests, _ = api_server
+    requests, _ = api_server
     assemblies = [f"monoploid/fixture-{index:03d}" for index in range(154)]
     arguments = ["query", "--view", "transcripts", "--annotation-status", "extraction_error",
-                 "--tf-status", "unassessable", "--offset", "10000001", "--base-url", site]
+                 "--tf-status", "unassessable", "--offset", "10000001"]
     for assembly in assemblies:
         arguments.extend(["--assembly", assembly])
     skill.run(skill.build_parser().parse_args(arguments))
@@ -120,8 +110,8 @@ def test_client_supports_full_catalog_extraction_errors_and_large_offsets(api_se
 
 
 def test_client_rejects_out_of_range_catalog_and_offset_before_http(api_server, tmp_path):
-    site, requests, _ = api_server
-    arguments = ["query", "--base-url", site]
+    requests, _ = api_server
+    arguments = ["query"]
     for index in range(257):
         arguments.extend(["--assembly", f"monoploid/fixture-{index}"])
     with pytest.raises(ValueError, match="at most 256 assembly IDs"):
@@ -129,16 +119,16 @@ def test_client_rejects_out_of_range_catalog_and_offset_before_http(api_server, 
     query_path = tmp_path / "query.json"
     query_path.write_text(json.dumps({"assemblyIds": [f"genome-{index}" for index in range(257)]}))
     with pytest.raises(ValueError, match="at most 256 assembly IDs"):
-        skill.run(skill.build_parser().parse_args(["query", "--query-json", str(query_path), "--base-url", site]))
+        skill.run(skill.build_parser().parse_args(["query", "--query-json", str(query_path)]))
     with pytest.raises(SystemExit) as error:
-        skill.build_parser().parse_args(["query", "--offset", "100000001", "--base-url", site])
+        skill.build_parser().parse_args(["query", "--offset", "100000001"])
     assert error.value.code == 2 and requests == []
 
 
 @pytest.mark.parametrize("command, endpoint", [("gene", "genes"), ("transcript", "transcripts")])
 def test_detail_url_encodes_exact_identifier_and_assembly(api_server, command, endpoint):
-    site, requests, _ = api_server
-    args = skill.build_parser().parse_args([command, "Gene.1+special?", "--assembly", "phased_tetraploid/Des", "--base-url", site])
+    requests, _ = api_server
+    args = skill.build_parser().parse_args([command, "Gene.1+special?", "--assembly", "phased_tetraploid/Des"])
     result = skill.run(args)
     parsed = urllib.parse.urlsplit(result["api_url"])
     assert parsed.path.endswith(f"/{endpoint}/Gene.1%2Bspecial%3F")
@@ -147,7 +137,7 @@ def test_detail_url_encodes_exact_identifier_and_assembly(api_server, command, e
 
 
 def test_export_streams_all_matches_and_pins_version_without_transmitting_local_paths(api_server, tmp_path):
-    site, requests, state = api_server
+    requests, state = api_server
     selection = tmp_path / "selected.json"
     selection.write_text(json.dumps([{"assemblyId": "monoploid/DMv8.2", "geneId": "Gene.1"}]))
     query = tmp_path / "query.json"
@@ -155,7 +145,7 @@ def test_export_streams_all_matches_and_pins_version_without_transmitting_local_
     output = tmp_path / "nested" / "WRKY annotations.zip"
     args = skill.build_parser().parse_args(["export", "--query-json", str(query), "--selected-json", str(selection),
                                            "--table", "genes", "--table", "domains", "--format", "csv",
-                                           "--output", str(output), "--base-url", site])
+                                           "--output", str(output)])
     result = skill.run(args)
     assert requests[0][:2] == ("GET", "/api/genome-annotations/metadata")
     body = requests[1][2]
@@ -172,11 +162,11 @@ def test_export_streams_all_matches_and_pins_version_without_transmitting_local_
 
 
 def test_export_uses_query_version_and_cli_filter_override(api_server, tmp_path):
-    site, requests, _ = api_server
+    requests, _ = api_server
     query = tmp_path / "query.json"
     query.write_text(json.dumps({"datasetVersion": "test-release", "assemblyIds": [], "q": "old"}))
     args = skill.build_parser().parse_args(["export", "--query-json", str(query), "--text", "new",
-                                           "--output", str(tmp_path / "out.zip"), "--base-url", site])
+                                           "--output", str(tmp_path / "out.zip")])
     skill.run(args)
     assert len(requests) == 1
     assert requests[0][2]["datasetVersion"] == "test-release"
@@ -187,10 +177,10 @@ def test_export_uses_query_version_and_cli_filter_override(api_server, tmp_path)
 @pytest.mark.parametrize("content_type, body", [("text/html", b"<html>Login</html>"),
                                                 ("application/zip", b"PK\x03\x04truncated")])
 def test_invalid_download_cleans_temporary_files(api_server, tmp_path, content_type, body):
-    site, _, state = api_server
+    _, state = api_server
     state.update(type=content_type, zip=body)
     output = tmp_path / "out.zip"
-    args = skill.build_parser().parse_args(["export", "--version", "test-release", "--output", str(output), "--base-url", site])
+    args = skill.build_parser().parse_args(["export", "--version", "test-release", "--output", str(output)])
     with pytest.raises(RuntimeError, match="ZIP export"):
         skill.run(args)
     assert not output.exists()
@@ -198,9 +188,9 @@ def test_invalid_download_cleans_temporary_files(api_server, tmp_path, content_t
 
 
 def test_export_never_overwrites_existing_or_racing_file(api_server, tmp_path, monkeypatch):
-    site, requests, _ = api_server
+    requests, _ = api_server
     output = tmp_path / "out.zip"
-    args = skill.build_parser().parse_args(["export", "--version", "test-release", "--output", str(output), "--base-url", site])
+    args = skill.build_parser().parse_args(["export", "--version", "test-release", "--output", str(output)])
     output.write_bytes(b"existing")
     with pytest.raises(FileExistsError):
         skill.run(args)
@@ -220,71 +210,20 @@ def test_export_never_overwrites_existing_or_racing_file(api_server, tmp_path, m
 
 
 def test_version_error_is_reported_without_creating_output(api_server, tmp_path, capsys):
-    site, _, state = api_server
+    _, state = api_server
     state.update(status=409, type="application/json", zip=b'{"detail":"Dataset version changed"}')
     output = tmp_path / "out.zip"
-    assert skill.main(["export", "--version", "old", "--output", str(output), "--base-url", site]) == 1
+    assert skill.main(["export", "--version", "old", "--output", str(output)]) == 1
     assert "HTTP 409" in capsys.readouterr().err
     assert not output.exists()
 
 
-def test_client_base_url_and_input_bounds():
-    for suffix in ("", "/", "/functional-annotation", "/api/genome-annotations"):
-        assert skill.api_root("https://example.org" + suffix) == "https://example.org/api/genome-annotations"
-    for url in ("file:///tmp/x", "https://user:password@example.org", "https://example.org/?key=x", "https://example.org/other"):
-        with pytest.raises(ValueError):
-            skill.api_root(url)
+def test_client_input_bounds():
     with pytest.raises(ValueError, match="5000"):
         skill.parse_ids([" ".join(f"id{i}" for i in range(5001))])
     args = skill.build_parser().parse_args(["query", "--all-assemblies", "--assembly", "monoploid/DMv8.2"])
     with pytest.raises(ValueError):
         skill.query_payload(args)
-
-
-def test_missing_deployment_reports_error_without_network(monkeypatch, capsys):
-    def unexpected_request(*args, **kwargs):
-        pytest.fail("A missing deployment URL must not send an HTTP request")
-
-    monkeypatch.setattr(skill.urllib.request, "urlopen", unexpected_request)
-    assert skill.main(["metadata"]) == 1
-    assert "Deployment URL is not configured" in capsys.readouterr().err
-
-
-def test_deployment_url_precedence_sends_requests_to_selected_site(api_server, monkeypatch):
-    site, requests, _ = api_server
-    skill.INSTALL_BASE_URL_FILE.write_text(site + "/functional-annotation\n")
-    args = skill.build_parser().parse_args(["metadata"])
-    assert skill.run(args)["api_url"] == site + "/api/genome-annotations/metadata"
-
-    # Each higher-priority setting must override the previous, now invalid source.
-    skill.INSTALL_BASE_URL_FILE.write_text("not-a-deployment-url")
-    for name in ("INTERFACE_PUBLIC_BASE_URL", "POTATO_GENOME_ANNOTATIONS_BASE_URL",
-                 "POTATO_DOMAIN_ANNOTATIONS_BASE_URL"):
-        monkeypatch.setenv(name, site)
-        assert skill.run(args)["data"]["datasetVersion"] == "test-release"
-        monkeypatch.setenv(name, "not-a-deployment-url")
-    args = skill.build_parser().parse_args(["metadata", "--base-url", site])
-    assert skill.run(args)["data"]["datasetVersion"] == "test-release"
-    assert len(requests) == 5
-    assert all(request[:2] == ("GET", "/api/genome-annotations/metadata") for request in requests)
-
-
-def test_installed_skill_resolves_config_relative_to_script(api_server, tmp_path):
-    site, requests, _ = api_server
-    installed = tmp_path / "relocated skills/domain-annotation-query"
-    scripts = installed / "scripts"
-    scripts.mkdir(parents=True)
-    script = scripts / SCRIPT.name
-    shutil.copyfile(SCRIPT, script)
-    (installed / "api-base-url.txt").write_text(site + "\n")
-    workdir = tmp_path / "unrelated workdir"
-    workdir.mkdir()
-    (workdir / "api-base-url.txt").write_text("not-a-deployment-url")
-    result = subprocess.run([sys.executable, str(script), "metadata"], cwd=workdir,
-                            capture_output=True, text=True, timeout=10)
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["api_url"] == site + "/api/genome-annotations/metadata"
-    assert requests[0][:2] == ("GET", "/api/genome-annotations/metadata")
 
 
 @pytest.fixture
@@ -300,7 +239,6 @@ def current_annotation_api(tmp_path, monkeypatch):
     database = tmp_path / "release/annotations.sqlite"
     build_database(source, database, "test-schema4-no-pathways", downloads_dir=database.parent / "downloads")
     monkeypatch.setenv("GENOME_ANNOTATIONS_DB_PATH", str(database))
-    monkeypatch.setenv("INTERFACE_PUBLIC_BASE_URL", "http://testserver")
     app = FastAPI()
     app.include_router(genome_annotations.router)
 
@@ -325,7 +263,9 @@ def run_client(*arguments):
 
 
 def test_current_metadata_details_families_and_published_downloads(current_annotation_api):
-    metadata = run_client("metadata")["data"]
+    result = run_client("metadata")
+    assert result["api_url"] == "https://potato-agent.ynnu.edu.cn/api/genome-annotations/metadata"
+    metadata = result["data"]
     assert metadata["schemaVersion"] == 4
     assert metadata["datasetVersion"] == "test-schema4-no-pathways"
     assembly = metadata["assemblies"][0]["assemblyId"]

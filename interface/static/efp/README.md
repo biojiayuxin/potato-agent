@@ -159,10 +159,7 @@ The managed skill is
 [`potato-efp-expression`](../../../skills/potato-knowledge-bioinformatics/potato-efp-expression/SKILL.md).
 It uses only Python's standard library to search, query and save PDFs. Deploy
 the Interface changes before refreshing managed skills for existing users.
-An installation may supply `api-base-url.txt` at the skill root to select its
-actual Interface origin without changing the script or system environment.
-CLI and `POTATO_EFP_BASE_URL` overrides take precedence. Verify the public origin
-separately: it may route to a different backend from the local deployment.
+The skill queries `https://potato-agent.ynnu.edu.cn/api/efp`.
 
 Run an isolated preview without starting the chat runtime or changing deployment:
 

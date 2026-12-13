@@ -3,7 +3,6 @@ import argparse
 import csv
 import glob
 import os
-import shutil
 import subprocess
 
 
@@ -22,19 +21,6 @@ def normalize_sample_name(name):
     return None
 
 
-def find_seqkit():
-    path_seqkit = shutil.which("seqkit")
-    if path_seqkit:
-        return path_seqkit
-    env_root = "/root/micromamba/envs"
-    if os.path.isdir(env_root):
-        for env_name in sorted(os.listdir(env_root)):
-            candidate = os.path.join(env_root, env_name, "bin", "seqkit")
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-                return candidate
-    raise FileNotFoundError("seqkit not found in PATH or /root/micromamba/envs/*/bin")
-
-
 def main():
     args = parse_args()
     pattern = os.path.join(args.fastq_dir, "*.fq.gz")
@@ -42,8 +28,7 @@ def main():
     if not fastqs:
         raise FileNotFoundError(f"No FASTQ files found: {pattern}")
 
-    seqkit = find_seqkit()
-    cmd = [seqkit, "stats", *fastqs, "-T", "--threads", str(args.threads), "--basename"]
+    cmd = ["seqkit", "stats", *fastqs, "-T", "--threads", str(args.threads), "--basename"]
     result = subprocess.run(cmd, check=True, capture_output=True, text=True)
 
     sample_to_gb = {}

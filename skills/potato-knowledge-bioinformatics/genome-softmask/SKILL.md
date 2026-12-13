@@ -65,13 +65,13 @@ If Docker Hub is not reachable, transfer a verified SIF from another server or u
 Some Dfam TETools SIF builds place tools under `/opt` but do not expose them in `PATH` during non-interactive `apptainer exec`. Set `PATH` explicitly before running tools:
 
 ```bash
-export PATH="/opt/RepeatMasker:/opt/RepeatMasker/util:/opt/RepeatModeler:/opt/RepeatModeler/util:/opt/coseg:/opt/ucsc_tools:/opt:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/opt/rmblast/bin:/bin"
+TETOOLS_PATH="/opt/RepeatMasker:/opt/RepeatMasker/util:/opt/RepeatModeler:/opt/RepeatModeler/util:/opt/coseg:/opt/ucsc_tools:/opt:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/opt/rmblast/bin:/bin"
 ```
 
 Verify inside the container:
 
 ```bash
-apptainer exec "$SIF" bash -lc 'export PATH="..."; command -v RepeatModeler BuildDatabase RepeatMasker; RepeatModeler -version; RepeatMasker -version 2>&1 | head'
+apptainer exec "$SIF" env PATH="$TETOOLS_PATH" bash -c 'command -v RepeatModeler BuildDatabase RepeatMasker; RepeatModeler -version; RepeatMasker -version 2>&1 | head'
 ```
 
 ## Recommended Directory Layout

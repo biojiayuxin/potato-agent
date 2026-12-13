@@ -12,7 +12,7 @@ description: 植物转录组全流程分析，基于 Snakemake 流程框架，�
 
 ```
 任务目录结构：
-/work/{jobID}/
+$WORK/
 ├── Snakefile          # Snakemake 流程文件（核心）
 ├── config.yaml        # 参数配置
 ├── groups.txt         # 分组信息
@@ -56,31 +56,8 @@ description: 植物转录组全流程分析，基于 Snakemake 流程框架，�
 ### 步骤 2：检查依赖
 
 ```bash
-fastp --version
-hisat2 --version
-samtools --version
-stringtie --version
-snakemake --version
-python3 --version
-R --version
-R -q -e "if(require('DESeq2', quietly=TRUE)) cat('OK\n') else quit(status=1)"
-```
-
-**若系统没有 conda / mamba，但有 micromamba**，可直接用 micromamba 建环境，不要因为缺少 conda 命令而阻塞。若 `command -v micromamba` 为空，也不要立刻判定系统无 micromamba；应进一步检查常见固定安装路径（例如本机已验证的 `/opt/micromamba/bin/micromamba`）或 `/etc/profile.d/micromamba.sh`。一个已验证可用的最小环境创建命令是：
-
-```bash
-/opt/micromamba/bin/micromamba create -y -p /path/to/env -c conda-forge -c bioconda \
-  python=3.11 fastp hisat2 samtools stringtie
-```
-
-创建后可用以下方式执行命令而不必先激活：
-
-```bash
-micromamba run -p /path/to/env snakemake --version
-micromamba run -p /path/to/env fastp --version
-micromamba run -p /path/to/env hisat2 --version
-micromamba run -p /path/to/env samtools --version
-micromamba run -p /path/to/env stringtie --version
+potato-bio-run rnaseq which fastp hisat2 samtools stringtie snakemake python3 R
+potato-bio-run rnaseq Rscript -e "library(DESeq2)"
 ```
 
 **FASTQ 完整性预检（新增建议）**：如果 `fastp` 在后台长时间无进展、日志只停留在 `Detecting adapter sequence...`，或日志出现 `ERROR: igzip: encountered while decompressing file`、`ERROR: sequence and quality have different length`，优先怀疑**输入 FASTQ / gzip 文件损坏或截断**，不要先把问题归咎于 fastp 安装本身。建议先对可疑输入做：
@@ -136,7 +113,7 @@ paired_end/00-gzip-check/
 1. 以 paired-end manifest（如 `samples.manifest.tsv`，包含 `run/sample_id/r1/r2`）为准展开 R1/R2 文件列表；不要重新扫描目录猜测样本。
 2. Python 检测脚本用 `ProcessPoolExecutor` 并发调用 `gzip -t`（或等价 gzip 流读取），输出：`gzip_integrity_results.tsv`、`gzip_integrity_failed.tsv`、`gzip_integrity_summary.json`、`gzip_integrity_progress.log`，全部通过时写 `gzip_integrity.ok`，有失败时写 `gzip_integrity.failed` 并以非零退出。
 3. 提交前只做轻量验证：`python3 -m py_compile`、`bash -n`、以及 `--limit 1` 的单文件 smoke test；不要在前台完整检测全部 FASTQ。
-4. Slurm wrapper 建议按数据量设置如 `--cpus-per-task=16`、`--mem=16G`、`--time=08:00:00`，用 `slurm-user-jobs/scripts/submit-job.sh --script ...` 提交，并立即用 `list-jobs.sh` / `job-status.sh JOBID` 确认进入 RUNNING/PENDING。
+4. Slurm wrapper 建议按数据量设置如 `--cpus-per-task=16`、`--mem=16G`、`--time=08:00:00`，用 `slurm-for-long-running-tasks/scripts/submit-job.sh --script ...` 提交，并立即用 `list-jobs.sh` / `job-status.sh JOBID` 确认进入 RUNNING/PENDING。
 5. 向用户汇报时给出 Job ID、检测文件总数、`latest/gzip_integrity_progress.log`、`logs/slurm-JOBID.out/.err`、完成后结果文件路径；不要声称检测已完成，除非已经读取 summary/marker 验证。
 
 
@@ -147,7 +124,8 @@ paired_end/00-gzip-check/
 #### 3.1 创建任务目录
 
 ```bash
-mkdir -p /work/{jobID}
+WORK="$PWD/{jobID}"
+mkdir -p "$WORK"
 ```
 
 #### 3.2 生成 Snakefile（核心）
@@ -165,7 +143,7 @@ Snakefile 包含以下规则：
 | `prep_count_matrix` | 生成矩阵 | 各样本 GTF | count 矩阵 CSV | `references/04-prepDE.md` |
 | `deseq2_analysis` | 差异分析 | count 矩阵 + 分组 | 结果 + 图表 | `references/05-deseq2.md` |
 
-**完整 Snakefile 模板**：`/skills/transcriptome_analysis/scripts/Snakefile`
+**完整 Snakefile 模板**：`${HERMES_SKILL_DIR}/scripts/Snakefile`
 
 **要求**：优先基于 `scripts/Snakefile` 模板填充生成，不要从零自由生成。
 
@@ -203,7 +181,7 @@ groups:
 
 **说明**：
 - `genome_fasta`：参考基因组 FASTA 文件，用于构建索引
-- `hisat2_index_prefix`：索引存放路径（不含 .ht2 后缀）；若索引已存在，可直接指向现有索引前缀
+- `hisat2_index_prefix`：索引前缀。优先复用完整的 .1–8.ht2 或 .1–8.ht2l，缺件时提供参考 FASTA 以构建索引
 - `fastp_timeout` / `fastp_kill_after`：用于在 `rule fastp` 中包装 GNU `timeout`，防止 fastp 偶发假死长期占用后台任务；默认 `3h` 后终止，额外等待 `5m` 后强杀。
 
 ---
@@ -224,18 +202,18 @@ Treat2	Treat
 
 #### 3.5 生成 prepDE.py3
 
-参考：`/skills/transcriptome_analysis/scripts/references/04-prepDE.md`
+参考：`${HERMES_SKILL_DIR}/scripts/references/04-prepDE.md`
 
 可直接复制：
 ```bash
-cp /skills/transcriptome_analysis/scripts/prepDE.py3 /work/{jobID}/
+cp "${HERMES_SKILL_DIR}/scripts/prepDE.py3" "$WORK/"
 ```
 
 ---
 
 #### 3.6 生成 run_deseq2.R
 
-参考：`/skills/transcriptome_analysis/scripts/references/05-deseq2.md`
+参考：`${HERMES_SKILL_DIR}/scripts/references/05-deseq2.md`
 
 核心内容（需根据实际分组修改）：
 ```r
@@ -243,7 +221,7 @@ CONTROL_GROUP <- "CK"      # 对照组名称
 TREAT_GROUP <- "Treat"     # 处理组名称
 ```
 
-模板：`/skills/transcriptome_analysis/scripts/run_deseq2.R`
+模板：`${HERMES_SKILL_DIR}/scripts/run_deseq2.R`
 
 ---
 
@@ -263,7 +241,7 @@ TREAT_GROUP <- "Treat"     # 处理组名称
 ```
 📋 流程文件已生成：
 
-📁 任务目录: /work/{jobID}/
+📁 任务目录: $WORK/
 📄 输入数据: /data/rna_seq/fastq (4 个样本)
 🧬 参考基因组 FASTA: /data/reference/genome.fasta
 🗂 HISAT2 索引前缀: 01-hisat2/index/genome
@@ -288,12 +266,9 @@ TREAT_GROUP <- "Treat"     # 处理组名称
   - run_deseq2.R 中的 CONTROL_GROUP 与 TREAT_GROUP
 
 ▶️ 计划执行命令:
-  cd /work/{jobID}
-  snakemake -n
-  export XDG_CACHE_HOME=/tmp/snakemake_cache
-  mkdir -p $XDG_CACHE_HOME
-  nohup snakemake -j {threads} >pipeline.log 2>&1 &
-  disown
+  cd "$WORK"
+  potato-bio-run rnaseq snakemake -n --cores 1
+  通过 slurm-for-long-running-tasks 提交批处理脚本。
 
 **要求**：`snakemake -j {threads}` 中的线程数必须与 `config.yaml` 中的 `threads` 保持一致。
 ```
@@ -307,33 +282,23 @@ TREAT_GROUP <- "Treat"     # 处理组名称
 用户确认无误后，由智能体按以下方式提交运行。
 
 ```bash
-# 进入任务目录
-cd /work/{jobID}
-
-# 干跑检查
-snakemake -n
-
-# 设置缓存目录（可选但推荐）
-export XDG_CACHE_HOME=/tmp/snakemake_cache
-mkdir -p $XDG_CACHE_HOME
-
-# 后台提交并脱离当前 shell / OpenClaw exec 会话
-nohup snakemake -j {threads} >pipeline.log 2>&1 &
-disown
+cd "$WORK"
+potato-bio-run rnaseq snakemake -n --cores 1
 ```
 
-**要求**：若 `snakemake -n` 报错，必须先修复流程文件后再提交运行。
+干跑通过后，用 `slurm-for-long-running-tasks` 提交下列批处理脚本。将 `--workdir` 设为任务目录，`--cpus` 与配置线程数一致。
 
-**Slurm 资源提交建议**：如果用户明确给出 CPU/内存配额，或本机任务适合走 Slurm，应同时生成但不要擅自提交：
-1. 一个实际运行脚本（例如 `run_snakemake_80cpu_50g.sh`），内部设置 `XDG_CACHE_HOME`、进入工作目录，并用 micromamba 环境执行 `snakemake --cores {CPU} --resources mem_mb={MEM_MB} --rerun-incomplete --printshellcmds`，主日志写入 `pipeline.log`；
-2. 一个 Slurm 脚本（例如 `submit_snakemake_80cpu_50g.slurm.sh`），设置 `--cpus-per-task`、`--mem`、`--time`、`--chdir`、`--output/--error`，调用运行脚本。
-**要求**：若 `snakemake -n` 报错，必须先修复流程文件后再提交运行。
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+exec potato-bio-run rnaseq snakemake --cores "$SLURM_CPUS_PER_TASK" --rerun-incomplete --printshellcmds >pipeline.log 2>&1
+```
 
 **Snakemake 兼容注意**：当前系统 Snakemake 不支持旧版常见参数 `--reason`，正式运行脚本中不要使用该参数，否则任务会打印 usage 后立即退出。需要详细日志时可使用 `--printshellcmds --show-failed-logs`；日志通常仍会输出 rule 的 reason 信息。
 
 **修复 FASTQ 后重跑原则**：若原始 FASTQ 曾损坏并已补下载/替换，正式重跑前应删除所有受影响的旧 fastp 输出；如果不容易精确定位受影响样本，用户要求“重新运行整套分析”时可删除整个 `01-fastp/` 及 `logs/fastp/` 后重建空目录，避免 Snakemake 复用由损坏 FASTQ 产生的 clean FASTQ。若存在旧坏文件备份（如 `fastq_ena/*/*.fastq.gz.bad.*`），用户明确要求删除时可先写入删除清单到 `logs/cleanup_before_rerun_TIMESTAMP/`，再删除备份文件并核查残留为 0。删除后必须重新检查 manifest 行数、`sample_id` 唯一性、R1/R2 路径缺失数，以及 `snakemake -n`。
 
-**Snakemake lock 处理**：Slurm 提交后若任务很快离队，需检查 `logs/slurm-*.out/.err` 和 `pipeline.latest.log`。若出现 `LockException: Directory cannot be locked`，不要直接反复提交；先用 Slurm 队列和 `pgrep -af 'snakemake|Snakefile|<job-name>'` 确认没有活跃 Snakemake/同目录 Slurm job，再在工作目录执行 `snakemake --unlock`（同一 micromamba 环境），随后重新 dry-run，通过后再提交。历史 Slurm accounting disabled 时，任务离队后只能靠 stdout/stderr 与结果文件判断。
+**Snakemake lock 处理**：Slurm 提交后若任务很快离队，需检查 `logs/slurm-*.out/.err` 和 `pipeline.latest.log`。若出现 `LockException: Directory cannot be locked`，不要直接反复提交；先用 Slurm 队列和 `pgrep -af 'snakemake|Snakefile|<job-name>'` 确认没有活跃 Snakemake/同目录 Slurm job，再在工作目录执行 `snakemake --unlock`（使用同一 rnaseq 环境），随后重新 dry-run，通过后再提交。历史 Slurm accounting disabled 时，任务离队后只能靠 stdout/stderr 与结果文件判断。
 
 **断点续传**：中断后重新运行 `snakemake -j {threads}`，自动跳过已完成步骤。
 
@@ -398,7 +363,7 @@ disown
 - ✅ 展示拟执行的完整命令
 - ✅ `snakemake -j {threads}` 中的线程数必须与 `config.yaml` 一致
 - ✅ 若 `snakemake -n` 报错，必须先修复流程文件后再提交运行
-- ✅ 用户确认后，优先使用 `nohup + disown` 提交长任务
+- ✅ 用户确认后，通过 Slurm 提交长任务
 - ✅ 提交后告知日志位置和查看方法
 - ✅ 在 readme.md 记录参数、步骤、提交命令和运行日志位置
 
@@ -407,38 +372,3 @@ disown
 - ❌ 跳过依赖检查
 - ❌ 未经用户确认直接运行 snakemake
 - ❌ 在生成的任务文件中使用绝对路径硬编码技能目录
-
----
-
-## 6. 升级日志
-
-**v2.5 (2026-03-18)**
-- 明确 Snakefile 应优先基于模板生成，减少自由生成带来的不稳定性
-- 明确 `snakemake -j {threads}` 必须与 `config.yaml` 中线程数一致
-- 明确 `snakemake -n` 报错时不得继续正式提交
-
-**v2.4 (2026-03-18)**
-- 更新正式运行提交方式为 `nohup ... &` + `disown`
-- 要求展示完整命令，并在用户确认后提交运行
-- 明确提交后需反馈日志位置与查看方式
-
-**v2.3 (2026-03-18)**
-- 调整执行规则：由“用户运行 Snakemake”改为“用户检查确认后由智能体提交运行”
-- 在执行前确认步骤中新增“展示核心参数与关键代码”的要求
-- 明确提交后需反馈运行命令、日志位置与查看方式
-
-**v2.2 (2026-03-17)**
-- 新增 `hisat2_index` 规则，支持自动构建索引
-- 新增参数 `genome_fasta`、`hisat2_index_prefix`
-- 简化 SKILL.md 文档：移除冗余代码示例，改为规则说明表
-- 修正文档与实际 Snakefile 的不一致
-
-**v2.1 (2026-03-16)**
-- 添加 references/ 参数参考文档
-- 在步骤 3 中明确 Snakefile 生成规则和参数参考
-- 强调软件运行代码生成作为核心任务
-
-**v2.0 (2026-03-16)**
-- 从逐步执行升级为 Snakemake 流程
-- 支持断点续传
-- 增加可视化输出

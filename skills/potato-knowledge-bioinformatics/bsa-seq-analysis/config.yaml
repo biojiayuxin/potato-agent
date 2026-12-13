@@ -2,7 +2,7 @@
 # 生成时间: 2026-03-17 22:58
 
 # 必需参数
-genome_fa: /work/genomes/RH.fa
+genome_fa: /path/to/genomes/RH.fa
 fastq_dir: /data/data_BSA_20
 sample_A: CR-F2-7-P    # 突变型混池
 sample_B: CR-F2-7-G    # 野生型混池

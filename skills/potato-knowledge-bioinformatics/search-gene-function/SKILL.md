@@ -7,7 +7,7 @@ license: MIT
 metadata:
   hermes:
     tags: [potato, gene-function, homolog, diamond, Arabidopsis, rice, maize, DOI]
-    related_skills: [potato-gene-search, potato-knowledge-search, arabidopsis-gene-search, rice-gene-search, maize-gene-search, literature-review, slurm-for-long-running-tasks]
+    related_skills: [potato-gene-search, genome-sequence-extraction, potato-knowledge-search, arabidopsis-gene-search, rice-gene-search, maize-gene-search, literature-review, slurm-for-long-running-tasks]
 prerequisites:
   commands: [python3, diamond]
 ---
@@ -19,7 +19,7 @@ prerequisites:
 本技能用于根据马铃薯基因号查询基因功能。核心目标不是只做注释拼接，而是生成**可追溯的功能证据表**：
 
 1. 查询该马铃薯基因在马铃薯中的基因名、已报道基因号、结构域和文献功能证据。
-2. 从 `/mnt/data/public_data/Genomes` 中提取该马铃薯基因的蛋白序列。
+2. 按输入基因的注释版本提取蛋白序列。
 3. 用 DIAMOND blastp 比对拟南芥、水稻和玉米蛋白集，保留每个物种 TOP10 hit。
 4. 对 TOP10 hit 逐个查询同源基因功能，并记录 DOI。
 5. 每个输入马铃薯基因输出一个 CSV 文件。
@@ -53,7 +53,7 @@ prerequisites:
 ## 输入和目录
 
 ```bash
-GENE=${GENE:-DM8C01G28550}
+GENE=${GENE:-DM8.2_chr01G26640}
 PUBLIC_DATA_DIR=${PUBLIC_DATA_DIR:-/mnt/data/public_data}
 WORK_BASE=${WORK_BASE:-${HOME}/work}
 WORK=${WORK_BASE}/search_gene_function_${GENE}
@@ -90,16 +90,12 @@ export GENE PUBLIC_DATA_DIR WORK_BASE WORK SKILLS_ROOT BIOINFO_SKILLS_ROOT POTAT
 
 使用 `potato-gene-search` 查询马铃薯基因名、已报道 ID、结构域和可用参考信息。
 
-使用 `potato-gene-search` 技能提供的查询脚本或等价命令执行 details 查询，并将结果保存为：
-
-```text
-$WORK/01_potato/potato_gene_details.json
-```
+历史 ID 先用 `search` 核对候选，将匹配的 DMv8.2 `gene_id` 赋给 `DETAIL_GENE_ID`。
 
 `POTATO_GENE_SKILL_DIR` 使用“输入和目录”部分的通用默认值；若当前环境的技能安装在其它位置，用 `skill_view` 返回的 `skill_dir` 覆盖该变量。
 
 ```bash
-python3 "$POTATO_GENE_SKILL_DIR/scripts/query_potato_gene.py" details "$GENE" \
+python3 "$POTATO_GENE_SKILL_DIR/scripts/query_potato_gene.py" details "${DETAIL_GENE_ID:-$GENE}" \
   > "$WORK/01_potato/potato_gene_details.json"
 ```
 
@@ -159,19 +155,23 @@ PY
 ```bash
 mkdir -p "$WORK/01_potato/rag"
 python3 - <<'PY'
-import os, re, subprocess
+import json, os, re, subprocess
 from pathlib import Path
 work=Path(os.environ['WORK'])
-rag=Path(os.environ['POTATO_RAG_SKILL_DIR'])/'scripts/query_potato_rag.py'
+rag=Path(os.environ['POTATO_RAG_SKILL_DIR'])/'scripts/query_potato_knowledge.py'
 for line in open(work/'01_potato/potato_rag_query_terms.tsv'):
     if line.startswith('priority\t'): continue
     priority, source, query=line.rstrip('\n').split('\t')
     safe=re.sub(r'[^A-Za-z0-9_.-]+','_',query)[:100]
     out=work/'01_potato'/'rag'/f'{priority}_{safe}.json'
-    subprocess.run([
-        'python3', str(rag), query,
-        '--top-k-retrieve','200','--top-k-rerank','20','--format','json'
-    ], stdout=open(out,'w'), stderr=subprocess.DEVNULL, check=False)
+    response = subprocess.run([
+        'python3', str(rag), query, '--rag-only',
+        '--rag-top-k-retrieve', '200', '--rag-top-k-rerank', '20', '--format', 'json'
+    ], stdout=subprocess.PIPE, text=True, check=True)
+    payload = json.loads(response.stdout)['rag']
+    if not payload['success']:
+        raise RuntimeError(payload.get('error') or f'RAG query failed: {query}')
+    out.write_text(json.dumps(payload['results'], ensure_ascii=False))
 PY
 ```
 
@@ -183,103 +183,22 @@ PY
 - `potato_reference_DOI` 写支持该总结的 DOI；多个 DOI 用 `;` 分隔。
 - 如果 gene name 和 gene ID 均无具体功能证据，`potato_function_description=NA`，`potato_reference_DOI=NA`。
 
-## 3. 从 public data 提取马铃薯蛋白序列
+## 3. 提取马铃薯蛋白序列
 
-优先从共享基因组目录中提取蛋白序列，不要手工改写 ID 后直接假定正确；必须记录实际 FASTA header 和来源文件。
+用 `genome-sequence-extraction` 的 `--mode protein` 提取蛋白。DMv8.1 的 `DM8C...` 用 `monoploid/DMv8.1` 和原 ID。DMv8.2 用 `monoploid/DMv8.2` 和详情中的 `transID_repre`。只有基因号时用 `--isoform representative`。
 
-默认候选文件：
+将 `--output` 设为 `$WORK/02_query_pep/query.pep.fa`，将 `--report` 设为 `$WORK/02_query_pep/query_pep_source.tsv`，核对组装版本和转录本 ID。
 
-```bash
-POTATO_PEP_CANDIDATES=(
-  "$PUBLIC_DATA_DIR/Genomes/DMv8/DMv8.1.pep.fa"
-  "$PUBLIC_DATA_DIR/Genomes/DMv8/DMv8.2.pep.fa"
-  "$PUBLIC_DATA_DIR/Genomes/DMv8/raw_8.1/DM8.1_all.pep.fa"
-)
-```
-
-提取逻辑：
-
-```bash
-python3 - <<'PY'
-import json, os, re, sys
-from pathlib import Path
-work=Path(os.environ['WORK'])
-gene=os.environ['GENE']
-data=json.load(open(work/'01_potato/potato_gene_details.json'))
-fa_list=[p for p in os.environ.get('POTATO_PEP_FILES','').split(':') if p]
-if not fa_list:
-    public=os.environ.get('PUBLIC_DATA_DIR','/mnt/data/public_data')
-    fa_list=[
-        f'{public}/Genomes/DMv8/DMv8.1.pep.fa',
-        f'{public}/Genomes/DMv8/DMv8.2.pep.fa',
-        f'{public}/Genomes/DMv8/raw_8.1/DM8.1_all.pep.fa',
-    ]
-
-prefixes=[]
-def add(x):
-    x=str(x or '').strip().lstrip('>')
-    if x and x not in prefixes: prefixes.append(x)
-add(gene)
-for field in ['transID_repre','ID','gene_id']:
-    add(data.get(field))
-# try DMv8.2 naming only as a candidate; still verify by actual FASTA header
-m=re.match(r'DM8C(\d{2})G(\d+)$', gene)
-if m:
-    add(f'DM8.2_chr{m.group(1)}G{m.group(2)}')
-
-matches=[]
-for fa in fa_list:
-    p=Path(fa)
-    if not p.exists(): continue
-    header=None; seq=[]
-    def flush():
-        if not header: return
-        sid=header.split()[0]
-        base=sid.split('.')[0]
-        ok=False
-        for pref in prefixes:
-            pb=pref.split()[0].lstrip('>')
-            if sid==pb or base==pb or sid.startswith(pb+'.') or sid.startswith(pb+'_'):
-                ok=True; break
-        if ok:
-            matches.append((str(p), header, ''.join(seq)))
-    with p.open() as fh:
-        for line in fh:
-            line=line.rstrip('\n')
-            if line.startswith('>'):
-                flush(); header=line[1:]; seq=[]
-            else:
-                seq.append(line.strip())
-        flush()
-
-if not matches:
-    sys.exit('ERROR: no protein sequence found in public_data Genomes for '+gene)
-# If multiple isoforms are found, prefer transID_repre exact prefix, otherwise longest peptide.
-rep=str(data.get('transID_repre') or '').strip().lstrip('>')
-def score(x):
-    fa,h,s=x; sid=h.split()[0]
-    return (1 if rep and (sid==rep or sid.startswith(rep+'.')) else 0, len(s))
-fa, header, seq=max(matches, key=score)
-out=work/'02_query_pep'/'query.pep.fa'
-out.write_text(f'>{header}\n'+'\n'.join(seq[i:i+60] for i in range(0,len(seq),60))+'\n')
-with open(work/'02_query_pep'/'query_pep_source.tsv','w') as o:
-    o.write('field\tvalue\n')
-    o.write(f'input_gene\t{gene}\n')
-    o.write(f'fasta_file\t{fa}\n')
-    o.write(f'fasta_header\t{header}\n')
-    o.write(f'peptide_length\t{len(seq)}\n')
-    o.write(f'total_candidate_matches\t{len(matches)}\n')
-PY
-```
+若已指定 `POTATO_PEP_FILES`（冒号分隔的蛋白 FASTA），从这些文件提取，优先匹配代表转录本，否则取该基因最长的蛋白。记录实际文件路径、FASTA header 和序列长度。
 
 ## 4. DIAMOND 比对其它物种蛋白集
 
 目标蛋白集：
 
 ```bash
-AT_PEP="$PUBLIC_DATA_DIR/Genomes/Other_species/Arabidopsis/At.repre.pep.fa"
-RICE_PEP="$PUBLIC_DATA_DIR/Genomes/Other_species/Rice_Nipponbare/RGAP_MSU7_Nipponbare.repre.pep.fa"
-MAIZE_PEP="$PUBLIC_DATA_DIR/Genomes/Other_species/Maize/Zm-B73-REFERENCE-NAM-5.0_Zm00001eb.1.protein.fa"
+AT_PEP="$PUBLIC_DATA_DIR/Other_species_genomes/Arabidopsis/At.repre.pep.fa"
+RICE_PEP="$PUBLIC_DATA_DIR/Other_species_genomes/Rice_Nipponbare/RGAP_MSU7_Nipponbare.repre.pep.fa"
+MAIZE_PEP="$PUBLIC_DATA_DIR/Other_species_genomes/Maize/Zm-B73-REFERENCE-NAM-5.0_Zm00001eb.1.protein.fa"
 ```
 
 建立数据库并比对。批量分析时数据库应在批量根目录只建一次并复用。

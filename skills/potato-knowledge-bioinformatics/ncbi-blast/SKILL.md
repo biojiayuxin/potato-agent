@@ -8,7 +8,7 @@ platforms: [linux]
 metadata:
   hermes:
     tags: [ncbi-blast, blast-plus, blastn, blastp, blastx, tblastn, genome, cds, protein]
-    related_skills: [pairwise-protein-sequence-alignment, gffread-export-cds-pep, slurm-for-long-running-tasks]
+    related_skills: [multiple-sequence-alignment, gffread-export-cds-pep, slurm-for-long-running-tasks]
 ---
 
 # NCBI BLAST 本地基因组比对
@@ -20,7 +20,7 @@ metadata:
 不用于以下任务：
 
 - 在线搜索 NCBI nr/nt、Swiss-Prot 等公共数据库；
-- 仅比较两条蛋白序列，此时使用 `pairwise-protein-sequence-alignment`；
+- 多序列比对使用 `multiple-sequence-alignment`；
 - 全局比对、短读长比对或全基因组共线性分析。
 
 ## 公共数据与数据库

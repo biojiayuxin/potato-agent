@@ -1,7 +1,7 @@
 ---
 name: busco-assessment
 version: 1.0.0
-description: Use when running BUSCO completeness assessment for genome, transcriptome, or protein FASTA files, including offline lineage selection from public_data/BUSCO_DB and Slurm-backed execution. Do not use this skill for general genome statistics such as N50 or BUSCO-unrelated annotation checks.
+description: Use when running BUSCO completeness assessment for genome, transcriptome, or protein FASTA files, including offline lineage selection from /mnt/data/public_data/BUSCO_DB and Slurm-backed execution. Do not use this skill for general genome statistics such as N50 or BUSCO-unrelated annotation checks.
 metadata:
   hermes:
     tags: [busco, genome-qc, annotation-qc, protein-qc, conda, micromamba, bioconda, slurm]
@@ -29,31 +29,17 @@ Use this skill when the user asks to:
 
 ## Environment Setup
 
-Prefer an existing package manager in this order:
-
-1. `micromamba`
-2. `mamba`
-3. `conda`
-
-Examples below use `micromamba`. If the current system only provides `mamba` or `conda`, substitute the equivalent `create` and `run` commands instead of assuming `micromamba` exists.
-
-Install BUSCO version **6.1.0 or newer**. Do not install unpinned `busco` blindly if the solver may select an old or unusable build. Query available versions if needed, then request a version constraint such as:
-
-```bash
-micromamba create -y -p "$ENV_PREFIX" -c conda-forge -c bioconda 'busco>=6.1.0'
-```
-
-If BUSCO is already installed, verify it before running analyses.
+Use the shared `busco` environment.
 
 ## Post-Install Verification
 
 Run real command checks before claiming the environment is ready. Example:
 
 ```bash
-micromamba run -p "$ENV_PREFIX" busco --version
+potato-bio-run busco busco --version
 TMPDIR="${TMPDIR:-/tmp}"
-micromamba run -p "$ENV_PREFIX" busco --help >"$TMPDIR/busco_help_check.txt"
-micromamba run -p "$ENV_PREFIX" python - <<'PY'
+potato-bio-run busco busco --help >"$TMPDIR/busco_help_check.txt"
+potato-bio-run busco python - <<'PY'
 import shutil, subprocess
 cmds = ['busco','hmmsearch','augustus','blastp','tblastn','makeblastdb','metaeuk','miniprot','prodigal']
 missing = []
@@ -75,7 +61,7 @@ If package listing is needed and pip metadata scanning causes permission or path
 Use the project's local BUSCO database root first:
 
 ```bash
-BUSCO_DB_ROOT="${BUSCO_DB_ROOT:-public_data/BUSCO_DB}"
+BUSCO_DB_ROOT="${BUSCO_DB_ROOT:-/mnt/data/public_data/BUSCO_DB}"
 ```
 
 Inspect only the top-level lineage directories before choosing a database:
@@ -88,7 +74,7 @@ done | sort
 
 Choose the most specific lineage appropriate for the organism and input. Examples:
 
-- Solanaceae/Solanales plants: prefer `solanales_odb*` if present.
+- Solanaceae/Solanales plants: use `solanales_odb12` when present.
 
 Run BUSCO in offline mode when using a local lineage dataset:
 
@@ -127,16 +113,15 @@ Use clear sample names that encode the mode or input type, for example:
 Set variables from the current task instead of hard-coding paths:
 
 ```bash
-ENV_PREFIX="<busco-env-prefix>"
 INPUT_FASTA="<assembly.fa>"
 OUTDIR="<busco-output-dir>"
-BUSCO_DB_ROOT="${BUSCO_DB_ROOT:-public_data/BUSCO_DB}"
+BUSCO_DB_ROOT="${BUSCO_DB_ROOT:-/mnt/data/public_data/BUSCO_DB}"
 LINEAGE="$BUSCO_DB_ROOT/<lineage>"
 THREADS=16
 SAMPLE="sample.genome.busco"
 
 mkdir -p "$OUTDIR"
-micromamba run -p "$ENV_PREFIX" busco \
+potato-bio-run busco busco \
   -i "$INPUT_FASTA" \
   -o "$SAMPLE" \
   -m genome \
@@ -151,16 +136,15 @@ micromamba run -p "$ENV_PREFIX" busco \
 For predicted proteins, use `-m proteins`:
 
 ```bash
-ENV_PREFIX="<busco-env-prefix>"
 INPUT_FASTA="<proteins.fa>"
 OUTDIR="<busco-output-dir>"
-BUSCO_DB_ROOT="${BUSCO_DB_ROOT:-public_data/BUSCO_DB}"
+BUSCO_DB_ROOT="${BUSCO_DB_ROOT:-/mnt/data/public_data/BUSCO_DB}"
 LINEAGE="$BUSCO_DB_ROOT/<lineage>"
 THREADS=16
 SAMPLE="sample.protein.busco"
 
 mkdir -p "$OUTDIR"
-micromamba run -p "$ENV_PREFIX" busco \
+potato-bio-run busco busco \
   -i "$INPUT_FASTA" \
   -o "$SAMPLE" \
   -m proteins \
@@ -201,7 +185,7 @@ If the print-only command is correct, rerun the same command without `--print-on
 
 - [ ] BUSCO version is 6.1.0 or newer.
 - [ ] Input FASTA files exist and are non-empty.
-- [ ] `BUSCO_DB_ROOT` was resolved from the user-provided path or the default relative `public_data/BUSCO_DB`, then inspected for suitable lineage directories.
+- [ ] `BUSCO_DB_ROOT` was resolved from the user-provided path or the default `/mnt/data/public_data/BUSCO_DB`, then inspected for suitable lineage directories.
 - [ ] A lineage matching the organism/taxon was selected, or the user was asked about downloading one.
 - [ ] BUSCO mode matches the input type.
 - [ ] Output directory and sample names will not overwrite existing results.

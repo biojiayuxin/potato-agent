@@ -96,12 +96,28 @@ const query = `query itemFiles($id: Int!, $version: Int, $cursor: String!, $page
   }
 }`;
 const token = document.querySelector('meta[name="csrf_token"]')?.content || '';
-const r = await fetch('/api/graphql', {
-  method: 'POST', credentials: 'include',
-  headers: {'content-type':'application/json', 'accept':'application/json', 'x-csrf-token': token},
-  body: JSON.stringify({operationName:'itemFiles', variables:{id: articleId, version, cursor:'', pageSize:20}, query})
-});
-console.log(await r.text());
+const files = [];
+const cursors = new Set();
+let cursor = '';
+while (true) {
+  if (cursors.has(cursor)) throw new Error('Repeated Figshare cursor');
+  cursors.add(cursor);
+  const r = await fetch('/api/graphql', {
+    method: 'POST', credentials: 'include',
+    headers: {'content-type':'application/json', 'x-csrf-token': token},
+    body: JSON.stringify({operationName:'itemFiles', variables:{id: articleId, version, cursor, pageSize:20}, query})
+  });
+  if (!r.ok) throw new Error('Figshare HTTP ' + r.status);
+  const {data, errors} = await r.json();
+  if (errors?.length) throw new Error(JSON.stringify(errors));
+  const item = data.publicItem;
+  files.push(...item.files.elements);
+  if (new Set(files.map(file => file.id)).size !== files.length) throw new Error('Duplicate file ID');
+  if (files.length === item.filesCount) break;
+  cursor = item.files.cursor;
+  if (!cursor || !item.files.elements.length || files.length > item.filesCount) throw new Error('Incomplete Figshare file list');
+}
+console.log(JSON.stringify(files));
 ```
 
 ## 下载方法
@@ -187,7 +203,7 @@ wget --load-cookies figshare_cookies.txt \
 
 ## 批量下载模板
 
-把 `FILES` 改成 GraphQL 得到的 `file_id filename expected_size md5`。
+将上面输出的 JSON 数组保存为下载目录中的 `files.json`。
 
 ```bash
 #!/bin/bash
@@ -199,32 +215,34 @@ ARTICLE="https://figshare.com/articles/dataset/.../<article_id>/<version>"
 USER_AGENT="Mozilla/5.0 (X11; Linux x86_64; rv:150.0) Gecko/20100101 Firefox/150.0"
 mkdir -p "$DEST"
 cd "$DEST"
+export COOKIE ARTICLE USER_AGENT
 
-cat > md5sums.txt <<'EOF'
-<md5_1>  <file_1>
-<md5_2>  <file_2>
-EOF
+python3 - <<'PY'
+import hashlib, json, os, subprocess
+from pathlib import Path
 
-# 格式：file_id filename expected_size md5
-FILES=(
-  "<file_id_1> <file_1> <expected_size_1> <md5_1>"
-  "<file_id_2> <file_2> <expected_size_2> <md5_2>"
-)
-
-for row in "${FILES[@]}"; do
-    read -r fid name exp_size exp_md5 <<< "$row"
-    url="https://figshare.com/ndownloader/files/$fid"
-    echo "START $name"
-    wget --load-cookies "$COOKIE" \
-         --user-agent="$USER_AGENT" \
-         --referer="$ARTICLE" \
-         -c --tries=5 --timeout=120 --read-timeout=120 --waitretry=30 \
-         -O "$name" "$url"
-
-    test "$(stat -c%s "$name")" = "$exp_size"
-    echo "$exp_md5  $name" | md5sum -c -
-    echo "DONE $name"
-done
+files = json.loads(Path("files.json").read_text())
+names = set()
+for item in files:
+    name = item["name"]
+    if not name or Path(name).name != name or name in names or name in {".", "..", "files.json", "figshare_cookies.txt"}:
+        raise ValueError(f"Unsafe or duplicate filename: {name}")
+    names.add(name)
+for item in files:
+    path = Path(item["name"])
+    subprocess.run([
+        "wget", "--load-cookies", os.environ["COOKIE"], "--user-agent", os.environ["USER_AGENT"],
+        "--referer", os.environ["ARTICLE"], "-c", "--tries=5", "--timeout=120",
+        "-O", str(path), f"https://figshare.com/ndownloader/files/{int(item['id'])}"
+    ], check=True)
+    if path.stat().st_size != item["size"]:
+        raise ValueError(f"Size mismatch: {path}")
+    expected = item.get("md5") or item.get("suppliedMd5")
+    if expected:
+        with path.open("rb") as data:
+            if hashlib.file_digest(data, "md5").hexdigest() != expected.lower():
+                raise ValueError(f"MD5 mismatch: {path}")
+PY
 ```
 
 ## 长任务建议
@@ -242,12 +260,7 @@ bash "$SLURM_SKILL_DIR/scripts/submit-job.sh" \
 
 ## 校验
 
-下载后至少检查：
-
-```bash
-md5sum -c md5sums.txt
-ls -lh
-```
+批量模板逐文件检查大小和可用的 MD5。
 
 如果下载的是 gzip/tar.gz：
 

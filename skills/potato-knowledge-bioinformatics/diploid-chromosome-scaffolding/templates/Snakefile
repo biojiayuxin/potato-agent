@@ -107,6 +107,7 @@ def juicer_script():
             cpu_path / "juicer.sh",
         ])
     candidates.extend([
+        shutil.which("juicer-cpu"),
         shutil.which("juicer_final.sh"),
         shutil.which("juicer.sh"),
     ])
@@ -133,7 +134,7 @@ def restriction_script():
 
 RESTRICTION_SCRIPT = restriction_script()
 EXTRA_ARGS = " ".join(shlex.quote(str(x)) for x in juicer_cfg.get("extra_args", []))
-ASSEMBLY_ARG = "--assembly" if as_bool(juicer_cfg.get("assembly_mode", True), True) else ""
+ASSEMBLY_ARG = "-S early" if as_bool(juicer_cfg.get("assembly_mode", True), True) else ""
 
 
 def raw_three_dna_dir():
@@ -150,7 +151,7 @@ def three_dna_script():
     if dna_dir:
         dna_path = Path(str(dna_dir)).expanduser()
         candidates.append(dna_path / "run-asm-pipeline.sh")
-    candidates.append(shutil.which("run-asm-pipeline.sh"))
+    candidates.extend([shutil.which("run-3d-dna"), shutil.which("run-asm-pipeline.sh")])
     return first_existing(candidates, "3D-DNA run-asm-pipeline.sh")
 
 
@@ -165,7 +166,7 @@ THREEDNA_SORT_ARG = "--sort-output" if THREEDNA_SORT_OUTPUT else ""
 THREEDNA_STAGE_ARG = opt_with_value("-s", THREEDNA_STAGE)
 THREEDNA_EARLY_ARG = "--early-exit" if THREEDNA_EARLY_EXIT else ""
 THREEDNA_FAST_ARG = "--fast-start" if THREEDNA_FAST_START else ""
-THREEDNA_CHROMOSOME_ARG = opt_with_value("-c", THREEDNA_CHROMOSOME_MAP)
+THREEDNA_CHROMOSOME_ARG = opt_with_value("-c", as_abs(THREEDNA_CHROMOSOME_MAP)) if THREEDNA_CHROMOSOME_MAP else ""
 THREEDNA_EXTRA_ARGS = " ".join(shlex.quote(str(x)) for x in three_dna_cfg.get("extra_args", []))
 THREEDNA_FAIL_ON_STALE = FAIL_ON_STALE and not THREEDNA_STAGE and not THREEDNA_FAST_START
 
@@ -358,7 +359,7 @@ rule run_juicer:
         juicer_top=outpath("work/juicer/{sample}"),
         internal_mnd=outpath("work/juicer/{sample}/aligned/merged_nodups.txt"),
         script=_JUICER_SCRIPT,
-        cpu_dir=JUICER_CPU_DIR,
+        runtime_arg=opt_with_value("-D", JUICER_CPU_DIR) if Path(_JUICER_SCRIPT).name != "juicer-cpu" else "",
         enzyme=ENZYME,
         assembly_arg=ASSEMBLY_ARG,
         extra_args=EXTRA_ARGS,
@@ -387,7 +388,7 @@ rule run_juicer:
 
           cd "{params.juicer_top}"
           bash "{params.script}" \
-            -D "{params.cpu_dir}" \
+            {params.runtime_arg} \
             -z "{input.ref}" \
             -p "{input.chrom}" \
             -y "{input.site}" \
@@ -453,7 +454,7 @@ rule run_3ddna:
           cd "{params.workdir}"
           runner_prefix=()
           if command -v srun >/dev/null 2>&1 && [ -n "${{SLURM_JOB_ID:-}}" ]; then
-            runner_prefix=(srun --ntasks=1 --cpus-per-task="${{SLURM_CPUS_PER_TASK:-{threads}}}" --cpu-bind=cores)
+            runner_prefix=(srun --ntasks=1 --cpus-per-task="${{SLURM_CPUS_PER_TASK:-{threads}}}" --cpu-bind=none)
           fi
           "${{runner_prefix[@]}}" ionice -c2 -n7 nice -n 10 bash "{params.script}" \
             -m "{params.mode}" \

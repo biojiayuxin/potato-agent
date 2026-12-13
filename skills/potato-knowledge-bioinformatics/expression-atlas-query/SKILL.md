@@ -32,7 +32,7 @@ prerequisites:
 ## 基本原则
 
 1. 优先使用内置脚本，不要自行拼接或解析网页。
-2. 表达接口参数必须使用准确的 **DMv8.2 gene ID**，格式如 `DM8.2_chr06G22780`。不要把转录本 ID、DMv8.1 `DM8C*` 或 DMv6.1 `Soltu.DM.*` 直接作为正式查询参数；先用 `potato-gene-search` 解析到 DMv8.2 gene ID，或用本技能的 `search` 命令确认。
+2. 表达接口参数必须使用准确的 **DMv8.2 gene ID**，格式如 `DM8.2_chr06G22780`。不要把转录本 ID、DMv8.1 `DM8C*` 或 DMv6.1 `Soltu.DM.*` 直接作为正式查询参数；先用 `potato-gene-search` 解析到 DMv8.2 gene ID 并确认唯一匹配。
 3. 查询结果必须说明数据集、grouping 和 scale。区分变换后的 `value` 与原始/分组平均 `mean_tpm`。
 4. 默认仅展示每个基因表达最高的 10 行；用户要求完整结果时使用 `--output-tsv`，不要在对话中打印数百行。
 5. API 不可用、返回 404 或字段异常时，报告实际错误；不要回退到旧的本地矩阵，也不要猜测表达量。
@@ -101,7 +101,7 @@ python3 "$SKILL_DIR/scripts/query_expression_atlas.py" query \
   --grouping sample_name --scale row_zscore
 ```
 
-一次最多查询 50 个 DMv8.2 gene IDs。脚本为兼容旧输入会尝试规范化 `DM8C*` 或去除末尾转录本后缀，但智能体调用时仍必须优先提供已经确认的标准 DMv8.2 gene ID。
+一次最多查询 50 个 DMv8.2 gene IDs。旧编号先用 `potato-gene-search` 确认唯一对应的 DMv8.2 gene ID。
 
 ### 4. 限定组织或材料
 

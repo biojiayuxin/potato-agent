@@ -225,9 +225,7 @@ API 不接受服务器文件路径。版本已变化返回 409，客户端须刷
 ## Hermes 客户端与验证
 
 Hermes 托管技能源码位于 `skills/potato-knowledge-bioinformatics/domain-annotation-query/`。
-它只通过 HTTP 访问当前部署的 `/api/genome-annotations`，无需凭据、SQLite 访问或专属 Python 包。
-独立运行以下命令前，先设置 `POTATO_DOMAIN_ANNOTATIONS_BASE_URL` 或 `INTERFACE_PUBLIC_BASE_URL`
-为目标部署的站点根地址；也可在技能根目录提供不纳入版本管理的 `api-base-url.txt`。
+脚本通过 `https://potato-agent.ynnu.edu.cn/api/genome-annotations` 查询和导出公开注释。
 
 ```bash
 python3 skills/potato-knowledge-bioinformatics/domain-annotation-query/scripts/query_domain_annotations.py metadata
@@ -245,12 +243,7 @@ python3 skills/potato-knowledge-bioinformatics/domain-annotation-query/scripts/q
 未显式改版时保留原查询版本，数据库已更新则返回 409。
 
 页面的 “Ask Potato Agent” 提供简短示例：统计 C88 基因组中被注释为 ERF 转录因子的基因数量。
-提示词不附带页面筛选、所选记录或版本信息。智能体使用部署配置的 `domain-annotation-query` 技能查询。
-脚本不内置域名或 IP，API 路径相对于提供的站点解析。
-地址优先级为 `--base-url`、`POTATO_DOMAIN_ANNOTATIONS_BASE_URL`（兼容旧变量
-`POTATO_GENOME_ANNOTATIONS_BASE_URL`）、`INTERFACE_PUBLIC_BASE_URL`、技能目录下的 `api-base-url.txt`。
-配置文件按脚本位置解析，切换工作目录不影响读取；完全未配置时明确报错。
-测试或迁移时提供目标部署地址，不将开发服务器地址写入源码；不同入口可能运行不同数据版本。
+提示词不附带页面筛选、所选记录或版本信息。智能体使用 `domain-annotation-query` 技能查询。
 
 客户端回归命令：
 

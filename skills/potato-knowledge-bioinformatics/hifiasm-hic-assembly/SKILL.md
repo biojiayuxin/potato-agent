@@ -150,7 +150,7 @@ fi
 
 ## Slurm 提交
 
-hifiasm 属于长时间高内存任务，优先用 Slurm 后台提交。本服务器单任务上限约 100G，避免写 `--mem=120G`。建议先 dry-run。
+hifiasm 属于长时间高内存任务，优先用 Slurm 后台提交。按 `slurm-for-long-running-tasks` 估算平均内存需求，将 GiB 数填入 `MEM_GB` 后预览提交命令。
 
 ```bash
 SLURM_SKILL_DIR="${SLURM_SKILL_DIR:?set SLURM_SKILL_DIR to the slurm-for-long-running-tasks skill directory}"
@@ -158,7 +158,7 @@ bash "${SLURM_SKILL_DIR}/scripts/submit-job.sh" \
   --print-only \
   --job-name hifiasm_SAMPLE \
   --cpus 48 \
-  --mem-gb 96 \
+  --mem-gb "$MEM_GB" \
   --time 4-00:00:00 \
   --workdir /path/to/workdir \
   --output /path/to/workdir/logs/hifiasm_SAMPLE.%j.out \

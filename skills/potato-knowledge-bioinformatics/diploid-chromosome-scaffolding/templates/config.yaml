@@ -20,17 +20,15 @@ enzyme:
   motif: "GATC"
 
 juicer:
-  cpu_dir: "../envs/juicer-3ddna/share/juicer/CPU"
-  script: "../envs/juicer-3ddna/share/juicer/CPU/juicer_final.sh"
-  restriction_script: "../envs/juicer-3ddna/share/juicer/misc/generate_site_positions.py"
+  script: "/opt/potato-bio/current/juicer-3ddna/bin/juicer-cpu"
+  restriction_script: "/opt/potato-bio/current/juicer-3ddna/bin/generate_site_positions.py"
   threads: 24
   assembly_mode: true
   extra_args: []
 
 three_d_dna:
   enabled: true
-  dir: "../envs/juicer-3ddna/share/3d-dna"
-  script: "../envs/juicer-3ddna/share/3d-dna/run-asm-pipeline.sh"
+  script: "/opt/potato-bio/current/juicer-3ddna/bin/run-3d-dna"
   mode: "haploid"
   input_size: 15000
   rounds: 0

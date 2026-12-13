@@ -235,12 +235,6 @@ MFEprimer 需要自己的 index，不兼容 `makeblastdb`、`bwa index`、`bowti
 /mnt/data/public_data/Primer_DB
 ```
 
-兼容路径：
-
-```text
-/mnt/data/potato_agent/public_data/Primer_DB
-```
-
 运行 MFEprimer 前，必须先动态检查 `Primer_DB` 中是否已有对应基因组目录；不要把某次查看到的基因组列表写成固定知识，也不要重复为已有 index 的常用基因组建库。`Primer_DB` 内容会变化，智能体每次运行时都应现场检查。
 
 判断可复用的最低要求：候选目录下存在可作为 `mfeprimer spec -d` 输入的 genome FASTA，并且同目录存在 MFEprimer 生成的 index 文件，例如与 FASTA 同前缀的 `.primerqc`、`.primerqc.fai` 和 `.json` 等文件。

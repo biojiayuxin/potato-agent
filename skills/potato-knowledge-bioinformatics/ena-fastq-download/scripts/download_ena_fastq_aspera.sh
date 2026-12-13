@@ -102,7 +102,6 @@ ASCP_KEY=$(detect_ascp_key || true)
 
 [[ -n $ASCP_BIN ]] || die "ascp not found. Set ASCP_BIN explicitly."
 [[ -n $ASCP_KEY ]] || die "Aspera key not found. Set ASCP_KEY explicitly."
-[[ -x $BUILDER ]] || die "manifest builder not found/executable: $BUILDER"
 
 : > "$LOG_DIR/downloaded_files.txt"
 : > "$LOG_DIR/failed_files.txt"
@@ -125,6 +124,16 @@ run_ascp() {
   "${cmd[@]}"
 }
 
+valid_fastq() {
+  local path=$1 bytes=$2 md5=$3 digest
+  [[ -s $path ]] || return 1
+  [[ -z $bytes || $(stat -c%s -- "$path") == "$bytes" ]] || return 1
+  if [[ -n $md5 ]]; then
+    digest=$(md5sum < "$path") || return 1
+    [[ ${digest%% *} == "${md5,,}" ]] || return 1
+  fi
+}
+
 download_one() {
   local run=$1
   local sample=$2
@@ -133,7 +142,7 @@ download_one() {
   local src=$5
   local ftp_url=$6
   local bytes=$7
-  local layout=$8
+  local layout=$8 md5=$9
   local run_dir="$OUT_DIR/$run"
   local final_file="$run_dir/$filename"
   local partial_file="$run_dir/$filename.partial"
@@ -147,7 +156,7 @@ download_one() {
 
   mkdir -p "$run_dir"
 
-  if [[ -s $final_file ]]; then
+  if valid_fastq "$final_file" "$bytes" "$md5"; then
     log "[SKIP] $filename already downloaded" | tee -a "$log_file"
     printf '%s\t%s\t%s\t%s\n' "$run" "$sample" "$mate" "$final_file" > "$status_done"
     return 0
@@ -156,13 +165,16 @@ download_one() {
   : > "$log_file"
   while (( attempt <= MAX_RETRIES )); do
     log "[INFO] run=$run mate=$mate sample=${sample:-NA} file=$filename attempt=${attempt}/${MAX_RETRIES}" | tee -a "$log_file"
+    if [[ -f $final_file && ! -f $ckpt_file ]]; then
+      mv --backup=numbered -- "$final_file" "$final_file.bad"
+    fi
     if run_ascp "$src" "$run_dir" >> "$log_file" 2>&1; then
-      if [[ -s $final_file ]]; then
+      if valid_fastq "$final_file" "$bytes" "$md5"; then
         log "[OK] $filename downloaded" | tee -a "$log_file"
         printf '%s\t%s\t%s\t%s\n' "$run" "$sample" "$mate" "$final_file" > "$status_done"
         return 0
       fi
-      log "[WARN] $filename command finished but final file missing" | tee -a "$log_file"
+      log "[WARN] $filename failed file integrity check" | tee -a "$log_file"
     else
       log "[WARN] $filename attempt ${attempt} failed" | tee -a "$log_file"
     fi
@@ -200,6 +212,8 @@ manifest_path = sys.argv[1]
 with open(manifest_path, newline='') as handle:
     reader = csv.DictReader(handle, delimiter='\t')
     for row in reader:
+        if not all(row.get(field) for field in ('run_accession', 'filename', 'aspera_source')):
+            raise SystemExit('Incomplete ENA manifest row')
         values = [
             row.get('run_accession', ''),
             row.get('sample_name', ''),
@@ -209,6 +223,7 @@ with open(manifest_path, newline='') as handle:
             row.get('ftp_url', ''),
             row.get('bytes', ''),
             row.get('layout', ''),
+            row.get('md5') or row.get('fastq_md5') or '',
         ]
         for value in values:
             sys.stdout.buffer.write(value.encode('utf-8'))
@@ -216,6 +231,11 @@ with open(manifest_path, newline='') as handle:
 PY
 }
 
+records=$(mktemp "$LOG_DIR/manifest.XXXXXXXX")
+trap 'rm -f "$records"' EXIT
+emit_manifest_records > "$records"
+[[ -s $records ]] || die "empty manifest: $MANIFEST_FILE"
+pids=()
 while IFS= read -r -d '' run \
   && IFS= read -r -d '' sample \
   && IFS= read -r -d '' mate \
@@ -223,13 +243,19 @@ while IFS= read -r -d '' run \
   && IFS= read -r -d '' src \
   && IFS= read -r -d '' ftp_url \
   && IFS= read -r -d '' bytes \
-  && IFS= read -r -d '' layout; do
+  && IFS= read -r -d '' layout \
+  && IFS= read -r -d '' md5; do
   [[ -z ${run:-} ]] && continue
   wait_for_slot
-  download_one "$run" "$sample" "$mate" "$filename" "$src" "$ftp_url" "$bytes" "$layout" &
-done < <(emit_manifest_records)
+  download_one "$run" "$sample" "$mate" "$filename" "$src" "$ftp_url" "$bytes" "$layout" "$md5" &
+  pids+=("$!")
+done < "$records"
 
-wait
+failed=0
+for pid in "${pids[@]}"; do
+  wait "$pid" || failed=1
+done
 cat "$LOG_DIR"/status/*.done > "$LOG_DIR/downloaded_files.txt" 2>/dev/null || true
 cat "$LOG_DIR"/status/*.fail > "$LOG_DIR/failed_files.txt" 2>/dev/null || true
+(( failed == 0 )) || die "Download failed; see $LOG_DIR/failed_files.txt and file logs"
 log "[DONE] ENA Aspera FASTQ download finished. success=$LOG_DIR/downloaded_files.txt failed=$LOG_DIR/failed_files.txt manifest=$MANIFEST_FILE"

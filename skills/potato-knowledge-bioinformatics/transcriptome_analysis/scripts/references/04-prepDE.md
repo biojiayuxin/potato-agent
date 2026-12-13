@@ -94,4 +94,4 @@ python3 prepDE.py3 -i samples.txt -g gene_count.csv -t transcript_count.csv -l 1
 原始脚本来自 StringTie 官方：
 http://ccb.jhu.edu/software/stringtie/index.shtml?t=manual#deseq
 
-技能目录内置版本：`/skills/transcriptome_analysis/scripts/prepDE.py3`
+技能目录内置版本：`${HERMES_SKILL_DIR}/scripts/prepDE.py3`

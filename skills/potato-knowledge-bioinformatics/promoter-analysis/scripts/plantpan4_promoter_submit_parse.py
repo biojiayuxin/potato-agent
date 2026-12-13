@@ -37,8 +37,9 @@ def read_fasta(path: Path, query_name: str | None = None) -> tuple[str, str, str
         if not line:
             continue
         if line.startswith(">"):
-            if header is None:
-                header = line[1:].strip()
+            if header is not None:
+                raise SystemExit(f"Expected one FASTA record, found a second header in {path}")
+            header = line[1:].strip()
             continue
         seq_parts.append(line)
     seq = "".join(seq_parts).upper().replace(" ", "")
@@ -110,7 +111,7 @@ def clean_html_text(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def parse_downloaded_tsv(text: str, seq_len: int) -> list[dict[str, object]]:
+def parse_downloaded_tsv(text: str) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     if not text.strip():
         return rows
@@ -149,19 +150,15 @@ def parse_downloaded_tsv(text: str, seq_len: int) -> list[dict[str, object]]:
                 "similar_score": score,
                 "full_start_1based": pos,
                 "full_end_1based": pos + len(hit_seq) - 1,
-                "relative_full_start_to_ATG": pos - (seq_len + 1),
-                "relative_full_end_to_ATG": (pos + len(hit_seq) - 1) - (seq_len + 1),
                 "core_start_1based": core_start,
                 "core_end_1based": core_end,
-                "relative_core_start_to_ATG": core_start - (seq_len + 1),
-                "relative_core_end_to_ATG": core_end - (seq_len + 1),
                 "core_sequence": core_seq,
             }
         )
     return rows
 
 
-def parse_html_fallback(result_html: str, seq_len: int) -> list[dict[str, object]]:
+def parse_html_fallback(result_html: str) -> list[dict[str, object]]:
     """Parse hidden PlantPAN result tables from HTML if download text is absent."""
     rows: list[dict[str, object]] = []
     block_pat = re.compile(
@@ -201,12 +198,8 @@ def parse_html_fallback(result_html: str, seq_len: int) -> list[dict[str, object
                     "similar_score": float(score_s),
                     "full_start_1based": pos,
                     "full_end_1based": pos + len(hit_seq) - 1,
-                    "relative_full_start_to_ATG": pos - (seq_len + 1),
-                    "relative_full_end_to_ATG": (pos + len(hit_seq) - 1) - (seq_len + 1),
                     "core_start_1based": core_start,
                     "core_end_1based": core_end,
-                    "relative_core_start_to_ATG": core_start - (seq_len + 1),
-                    "relative_core_end_to_ATG": core_end - (seq_len + 1),
                     "core_sequence": core_seq,
                 }
             )
@@ -232,6 +225,7 @@ def make_summaries(
     score_cutoff: float,
     outdir: Path,
     seq_len: int,
+    atg_upstream: bool,
 ) -> dict[str, int]:
     priority_re = re.compile(priority_pattern, re.I)
     # family summary
@@ -283,14 +277,15 @@ def make_summaries(
                     "family_term": term,
                     "core_start_1based": key[1],
                     "core_end_1based": key[2],
-                    "relative_core_start_to_ATG": int(r["relative_core_start_to_ATG"]),
-                    "relative_core_end_to_ATG": int(r["relative_core_end_to_ATG"]),
                     "core_sequence": key[3],
                     "max_score": float(score),
                     "n_raw_hits": 1,
                     "matrix_ids": {str(r.get("matrix_id", ""))},
                     "tf_ids": {str(r.get("tf_id_or_motif_name", ""))},
                 }
+                if atg_upstream:
+                    for field in ("relative_core_start_to_ATG", "relative_core_end_to_ATG"):
+                        collapsed[key][field] = r[field]
             else:
                 cur["max_score"] = max(float(cur["max_score"]), float(score))
                 cur["n_raw_hits"] = int(cur["n_raw_hits"]) + 1
@@ -325,11 +320,12 @@ def make_summaries(
             {
                 "window_start_1based": st,
                 "window_end_1based": en,
-                "relative_window": f"{st - (seq_len + 1)}..{en - (seq_len + 1)}",
                 "priority_tfbs_hits": len(hs),
                 "families": ";".join(f"{k}:{v}" for k, v in counter.most_common(15)),
             }
         )
+        if atg_upstream:
+            window_rows[-1]["relative_window"] = f"{st - (seq_len + 1)}..{en - (seq_len + 1)}"
     window_rows.sort(key=lambda x: int(x["priority_tfbs_hits"]), reverse=True)
     write_tsv(outdir / "plantpan4_priority_300bp_windows.tsv", window_rows)
 
@@ -346,6 +342,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--fasta", required=True, type=Path, help="Promoter FASTA to submit/analyze")
     ap.add_argument("--outdir", required=True, type=Path, help="Output directory")
+    ap.add_argument("--atg-upstream", action="store_true", help="Sequence ends immediately before the ATG in gene 5′ to 3′ orientation")
     ap.add_argument("--query-name", help="Override FASTA header/query name submitted to PlantPAN")
     ap.add_argument("--choose", choices=["allspecies", "others"], default="allspecies")
     ap.add_argument("--species", action="append", default=[], help="TFBSspecies[] value; repeatable; used with --choose others")
@@ -393,13 +390,18 @@ def main(argv: list[str] | None = None) -> int:
     if download_text:
         (args.outdir / "plantpan4_download.txt").write_text(download_text)
 
-    rows = parse_downloaded_tsv(download_text, seq_len)
+    rows = parse_downloaded_tsv(download_text)
     parsed_source = "download_tsv"
     if not rows and result_html:
-        rows = parse_html_fallback(result_html, seq_len)
+        rows = parse_html_fallback(result_html)
         parsed_source = "html_fallback"
     if not rows:
         raise SystemExit("No TFBS rows parsed from PlantPAN result; inspect saved HTML/text files.")
+
+    if args.atg_upstream:
+        for row in rows:
+            for region in ("full_start", "full_end", "core_start", "core_end"):
+                row[f"relative_{region}_to_ATG"] = int(row[f"{region}_1based"]) - (seq_len + 1)
 
     hit_fields = [
         "matrix_id",
@@ -419,8 +421,8 @@ def main(argv: list[str] | None = None) -> int:
         "relative_core_end_to_ATG",
         "core_sequence",
     ]
-    write_tsv(args.outdir / "plantpan4_tfbs_hits.tsv", rows, hit_fields)
-    summary = make_summaries(rows, args.priority_pattern, args.score_cutoff, args.outdir, seq_len)
+    write_tsv(args.outdir / "plantpan4_tfbs_hits.tsv", rows, [f for f in hit_fields if f in rows[0]])
+    summary = make_summaries(rows, args.priority_pattern, args.score_cutoff, args.outdir, seq_len, args.atg_upstream)
 
     manifest = {
         "run_time": _dt.datetime.now().isoformat(timespec="seconds"),
@@ -430,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
         "query_name": name,
         "input_fasta": str(args.fasta),
         "sequence_length": seq_len,
+        "atg_upstream": args.atg_upstream,
         "choose": args.choose,
         "species": args.species,
         "modes": modes,

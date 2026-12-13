@@ -51,64 +51,12 @@ metadata:
 
 ## 运行前软件环境检查
 
-运行前先检查 `mcscan_jcvi` 环境或 `config.yaml` 中的 `env_prefix` 是否可用。至少确认：
+先定位系统 Snakemake，并检查共享环境中的 JCVI 和比对工具：
 
 ```bash
-ENV="${MCSCAN_JCVI_ENV:-$HOME/.micromamba/envs/mcscan_jcvi}"
-export PATH="$ENV/bin:$PATH"
-
-python --version
-jcvi --version
-python - <<'PY'
-import jcvi
-from jcvi.compara import catalog, synteny
-from jcvi.graphics import karyotype, synteny as graphics_synteny
-print('jcvi imports OK')
-PY
-
-for x in snakemake diamond lastdb lastal blastp gffread seqkit bedtools samtools; do
-  command -v "$x" || echo "MISSING: $x"
-done
-```
-
-若使用蛋白模式且 `align_soft: diamond_blastp`，必须有 `diamond`。若用 LAST，则需要 `lastdb` 和 `lastal`。绘制 karyotype 时当前 `jcvi` 版本可能需要 `ete4`。
-
-## jcvi / MCScan 安装建议
-
-优先使用 `micromamba` / `mamba` / `conda` 建立独立环境，不要混入通用 RNA-seq 或系统 Python 环境。若本机已有 `/opt/micromamba/bin/micromamba`，优先使用它。
-
-推荐安装命令：
-
-```bash
-/opt/micromamba/bin/micromamba create -y -n mcscan_jcvi \
-  -c conda-forge -c bioconda \
-  python=3.11 \
-  jcvi \
-  diamond \
-  last \
-  blast \
-  minimap2 \
-  samtools \
-  bedtools \
-  seqkit \
-  gffread \
-  ete4
-```
-
-若环境已存在但缺少绘图依赖，可补装：
-
-```bash
-/opt/micromamba/bin/micromamba install -y -n mcscan_jcvi \
-  -c conda-forge -c bioconda ete4 diamond last blast
-```
-
-安装后验证：
-
-```bash
-/opt/micromamba/bin/micromamba run -n mcscan_jcvi jcvi --version
-snakemake --version
-/opt/micromamba/bin/micromamba run -n mcscan_jcvi python -m jcvi.compara.catalog ortholog -h
-/opt/micromamba/bin/micromamba run -n mcscan_jcvi python -m jcvi.graphics.karyotype -h
+command -v snakemake
+potato-bio-run comparative-genomics python -c "from jcvi.compara import catalog, synteny; from jcvi.graphics import karyotype"
+potato-bio-run comparative-genomics which diamond lastdb lastal
 ```
 
 ## 运行前必须确认 `--cscore`
@@ -169,7 +117,7 @@ cp "$SKILL_DIR/templates/Snakefile" "$WORK/Snakefile"
 
 ## 运行流程
 
-本技能使用模板化 Snakemake 流程。运行前必须确认模板文件存在，并确保 `config.yaml` 中的 `env_prefix` 环境包含 `snakemake`。
+本技能使用模板化 Snakemake 流程。运行前必须确认模板文件存在，并确认系统 Snakemake 可用。
 
 ```bash
 test -s "$SKILL_DIR/templates/config.yaml"
@@ -178,40 +126,13 @@ test -s "$SKILL_DIR/templates/Snakefile"
 
 若当前技能目录缺少 `templates/Snakefile`（某些本地安装只带 `templates/config.yaml`），不要盲目复制不存在的模板；应先在项目目录生成一个自包含 Snakefile，明确实现 GFF3→BED、FASTA 链接、ID 检查、`jcvi.compara.catalog ortholog`、`jcvi.compara.synteny screen --simple` 和结果统计/绘图步骤，再执行 `snakemake -n` 干跑验证。
 
-若 `config.yaml` 中的 `env_prefix` 未设置，默认使用：
-
-```bash
-ENV="${MCSCAN_JCVI_ENV:-$HOME/.micromamba/envs/mcscan_jcvi}"
-```
-
-检查 Snakemake；Snakemake 使用系统命令，若环境中缺少绘图或比对依赖则补装到该环境：
-
-```bash
-ENV="$(python3 - <<'PY'
-import yaml
-import os
-from pathlib import Path
-cfg = Path('config.yaml')
-default_env = os.path.expanduser('~/.micromamba/envs/mcscan_jcvi')
-if cfg.exists():
-    data = yaml.safe_load(cfg.read_text()) or {}
-    print(data.get('env_prefix') or default_env)
-else:
-    print(default_env)
-PY
-)"
-SNAKEMAKE_BIN="$(command -v snakemake)"
-export PATH="$ENV/bin:$PATH"
-
-"$SNAKEMAKE_BIN" --version
-```
-
-Snakemake 路径：
+在任务目录执行。若配置了自定义 `env_prefix`，规则优先使用该目录中的分析工具。
 
 ```bash
 cd "$WORK"
-"$SNAKEMAKE_BIN" -n --cores 1
-"$SNAKEMAKE_BIN" --cores 16 --printshellcmds --rerun-incomplete
+SNAKEMAKE_BIN="$(command -v snakemake)"
+potato-bio-run comparative-genomics "$SNAKEMAKE_BIN" -n --cores 1
+potato-bio-run comparative-genomics "$SNAKEMAKE_BIN" --cores 16 --printshellcmds --rerun-incomplete
 ```
 
 大基因组任务优先提交 Slurm，加载 `slurm-for-long-running-tasks`，用其 `scripts/submit-job.sh` 提交 Snakemake 运行脚本。

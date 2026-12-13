@@ -30,10 +30,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-command -v snakemake >/dev/null 2>&1 || { echo "ERROR: command not found: snakemake" >&2; exit 127; }
+SNAKEMAKE_BIN="$(command -v snakemake)" || { echo "ERROR: command not found: snakemake" >&2; exit 127; }
 
 if [[ -z "$CORES" ]]; then
-  CORES=$(python3 - "$CONFIG" <<'PY'
+  CORES=$(potato-bio-run dapseq python3 - "$CONFIG" <<'PY'
 import sys, yaml
 cfg = yaml.safe_load(open(sys.argv[1])) or {}
 print(cfg.get('threads', 8))
@@ -42,11 +42,11 @@ PY
 fi
 
 echo "[DAP-Seq] Snakemake dry-run"
-snakemake -s Snakefile --configfile "$CONFIG" -n --printshellcmds
+potato-bio-run dapseq "$SNAKEMAKE_BIN" -s Snakefile --configfile "$CONFIG" -n --printshellcmds
 
 if [[ "$MODE" == "dry-run" ]]; then
   exit 0
 fi
 
 echo "[DAP-Seq] Snakemake run with --cores $CORES"
-snakemake -s Snakefile --configfile "$CONFIG" --cores "$CORES" --rerun-incomplete --printshellcmds --show-failed-logs
+potato-bio-run dapseq "$SNAKEMAKE_BIN" -s Snakefile --configfile "$CONFIG" --cores "$CORES" --rerun-incomplete --printshellcmds --show-failed-logs

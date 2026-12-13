@@ -15,18 +15,17 @@ Use this skill when the user asks to install the Python version of MCScan from t
 
 ## Recommended environment
 
-Prefer an isolated environment instead of adding `jcvi` to a general RNA-seq or genome-analysis environment.
-
-Default environment name:
+Verify the shared installation first:
 
 ```bash
-mcscan_jcvi
+potato-bio-run comparative-genomics python -c "from jcvi.compara import catalog, synteny; from jcvi.graphics import karyotype"
 ```
 
-Install with micromamba/conda from `conda-forge` and `bioconda`:
+For a separate installation, choose a writable prefix:
 
 ```bash
-/opt/micromamba/bin/micromamba create -y -n mcscan_jcvi \
+ENV="${MCSCAN_JCVI_ENV:-$HOME/.micromamba/envs/mcscan_jcvi}"
+/opt/micromamba/bin/micromamba create -y -p "$ENV" \
   -c conda-forge -c bioconda \
   python=3.11 \
   jcvi \
@@ -44,7 +43,7 @@ Install with micromamba/conda from `conda-forge` and `bioconda`:
 If the environment was already created without `ete4`, add it:
 
 ```bash
-/opt/micromamba/bin/micromamba install -y -n mcscan_jcvi -c conda-forge -c bioconda ete4
+/opt/micromamba/bin/micromamba install -y -p "$ENV" -c conda-forge -c bioconda ete4
 ```
 
 ## Why include these packages

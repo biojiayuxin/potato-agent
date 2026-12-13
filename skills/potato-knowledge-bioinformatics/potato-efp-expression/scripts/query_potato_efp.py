@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import urllib.error
 import urllib.parse
@@ -12,23 +11,12 @@ import urllib.request
 from pathlib import Path
 
 
-DEFAULT_BASE_URL = "https://potato-agent.ynnu.edu.cn"
-INSTALL_BASE_URL_FILE = Path(__file__).resolve().parents[1] / "api-base-url.txt"
-
-
-def default_base_url() -> str:
-    override = os.getenv("POTATO_EFP_BASE_URL")
-    if override:
-        return override
-    if INSTALL_BASE_URL_FILE.is_file():
-        return INSTALL_BASE_URL_FILE.read_text(encoding="utf-8").strip()
-    return DEFAULT_BASE_URL
+API_ROOT = "https://potato-agent.ynnu.edu.cn/api/efp"
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--base-url", default=default_base_url())
     common.add_argument("--timeout", type=int, default=60, help="HTTP timeout in seconds (1–600).")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("source", parents=[common], help="Describe the figure and expression data sources.")
@@ -42,15 +30,6 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "plot":
             command.add_argument("--output", type=Path, required=True, help="Destination .pdf; must not exist.")
     return parser
-
-
-def api_root(base_url: str) -> str:
-    parsed = urllib.parse.urlsplit(base_url)
-    if (parsed.scheme not in {"http", "https"} or not parsed.netloc
-            or parsed.username or parsed.password or parsed.query or parsed.fragment
-            or parsed.path.rstrip("/") not in {"", "/efp", "/api/efp"}):
-        raise ValueError("--base-url must be an HTTP(S) site, /efp page or /api/efp root without credentials")
-    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "/api/efp", "", ""))
 
 
 def run(args: argparse.Namespace) -> dict:
@@ -74,7 +53,7 @@ def run(args: argparse.Namespace) -> dict:
             raise ValueError("--output must end in .pdf")
         if output.exists() or output.is_symlink():
             raise ValueError("Output already exists; choose another --output")
-    url = api_root(args.base_url) + "/" + endpoint
+    url = API_ROOT + "/" + endpoint
     if params:
         url += "?" + urllib.parse.urlencode(params)
     request = urllib.request.Request(url, headers={
@@ -103,7 +82,7 @@ def run(args: argparse.Namespace) -> dict:
                 raise
         return {"api_url": url, "geneId": args.gene, "transform": args.transform,
                 "scope": "tissue", "pdf": str(output.resolve()), "bytes": len(body),
-                "source_url": api_root(args.base_url) + "/source"}
+                "source_url": API_ROOT + "/source"}
     if content_type != "application/json":
         raise RuntimeError("The eFP API did not return JSON")
     return {"api_url": url, "data": json.loads(body)}

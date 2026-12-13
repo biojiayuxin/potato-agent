@@ -2,7 +2,6 @@
 set -euo pipefail
 
 SLURM_DEFAULT_PARTITION="${SLURM_DEFAULT_PARTITION:-main}"
-SLURM_MAX_MEM_MB="${SLURM_MAX_MEM_MB:-102400}"
 
 die() {
   echo "Error: $*" >&2

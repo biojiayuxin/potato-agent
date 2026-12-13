@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import json
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import unquote
 
 
@@ -168,6 +171,38 @@ def write_summary(rows: list[dict[str, str]], tsv: Path, txt: Path, gff3: Path) 
             )
 
 
+def index_files(directory: Path, name: str) -> dict[str, int]:
+    sizes = {p.name: p.stat().st_size for p in directory.glob(f"{name}.*") if p.is_file()}
+    required = ("version", "chromosome.iit", "genomecomp")
+    if not all(sizes.get(f"{name}.{suffix}") for suffix in required) or not any(
+        size for filename, size in sizes.items() if filename.endswith("positions")
+    ):
+        raise ValueError(f"Incomplete GMAP index: {directory}")
+    return sizes
+
+
+def prepare_database(db_dir: Path, name: str, genome: Path, threads: int, reuse: bool, log: Path) -> None:
+    destination = db_dir / name
+    marker = "reference.json"
+    with genome.open("rb") as handle:
+        checksum = hashlib.file_digest(handle, "sha256").hexdigest()
+    if destination.exists():
+        if not reuse or not (destination / marker).is_file():
+            raise ValueError("Existing database: use --reuse-db for a recorded index, or choose a new --db-name")
+        record = json.loads((destination / marker).read_text())
+        if record.get("sha256") != checksum or record.get("files") != index_files(destination, name):
+            raise ValueError("GMAP reference or index files differ; choose a new --db-name")
+        return
+
+    with TemporaryDirectory(dir=db_dir) as staging:
+        run(["gmap_build", "-D", staging, "-d", name, "-t", str(threads), str(genome)],
+            stdout_path=log, stderr_path=log)
+        built = Path(staging) / name
+        record = {"sha256": checksum, "files": index_files(built, name)}
+        (built / marker).write_text(json.dumps(record))
+        built.rename(destination)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Align CDS FASTA to genome FASTA with GMAP and summarize GFF3 hits.")
     parser.add_argument("--genome", required=True, type=Path, help="Target genome FASTA")
@@ -179,6 +214,8 @@ def main() -> int:
     parser.add_argument("--reuse-db", action="store_true", help="Reuse an existing GMAP DB under outdir/db/db-name")
     args = parser.parse_args()
 
+    if not re.fullmatch(r"[\w-][\w.-]*", args.db_name):
+        parser.error("--db-name must be a database name without path separators")
     if args.npaths < 1:
         print("ERROR: --npaths must be a positive integer", file=sys.stderr)
         return 2
@@ -209,12 +246,11 @@ def main() -> int:
     summary_tsv = result_dir / "alignment_summary.tsv"
     summary_txt = result_dir / "alignment_summary.txt"
 
-    db_path = db_dir / args.db_name
-    if not args.reuse_db or not db_path.exists():
-        run([
-            "gmap_build", "-D", str(db_dir), "-d", args.db_name,
-            "-t", str(args.threads), str(genome),
-        ], stdout_path=build_log, stderr_path=build_log)
+    try:
+        prepare_database(db_dir, args.db_name, genome, args.threads, args.reuse_db, build_log)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
 
     run([
         "gmap", "-D", str(db_dir), "-d", args.db_name,

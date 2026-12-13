@@ -327,24 +327,20 @@ def main():
         if args.source in ["cr", "all"]: output["crossref"] = search_cr(args.query, args.limit)
         if args.source in ["pm", "all"]: output["pubmed"] = search_pm(args.query, args.limit)
         
-        # Flatten if only one source
         if len(output) == 1:
-            print(json.dumps(list(output.values())[0], indent=2, ensure_ascii=False))
+            result = next(iter(output.values()))
         else:
-            # Multi-source: deduplicate by default (or if --dedupe)
-            if args.dedupe or args.source in ["both", "all"]:
-                all_data = []
-                for src_name, src_result in output.items():
-                    all_data.extend(src_result.get("data", []))
-                deduped = deduplicate_by_doi(all_data)
-                combined = {
-                    "total_before_dedupe": sum(len(r.get("data", [])) for r in output.values()),
-                    "total_after_dedupe": len(deduped),
-                    "data": deduped
-                }
-                print(json.dumps(combined, indent=2, ensure_ascii=False))
-            else:
-                print(json.dumps(output, indent=2, ensure_ascii=False))
+            all_rows = [row for source in output.values() for row in source.get("data", [])]
+            rows = deduplicate_by_doi(all_rows)
+            result = {
+                "total_before_dedupe": len(all_rows),
+                "total_after_dedupe": len(rows),
+                "source_errors": {name: source["error"] for name, source in output.items() if "error" in source},
+                "data": rows,
+            }
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        if all("error" in source for source in output.values()):
+            sys.exit(1)
 
     elif args.command == "details":
         try:

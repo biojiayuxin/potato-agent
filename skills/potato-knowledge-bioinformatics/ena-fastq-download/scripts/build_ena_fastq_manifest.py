@@ -8,6 +8,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 RUN_KEYS = {
     'run', 'run_accession', 'accession', 'srr', 'err', 'drr', 'runid', 'run_id'
@@ -15,7 +16,7 @@ RUN_KEYS = {
 SAMPLE_KEYS = {
     'samplename', 'sample_name', 'sample', 'sampleid', 'sample_id'
 }
-ENA_FIELDS = 'run_accession,library_layout,fastq_ftp,fastq_aspera,fastq_bytes'
+ENA_FIELDS = 'run_accession,library_layout,fastq_ftp,fastq_aspera,fastq_bytes,fastq_md5'
 
 
 def build_argparser():
@@ -151,40 +152,47 @@ def main():
     if missing:
         raise SystemExit('ENA metadata missing for runs: ' + ', '.join(missing[:10]) + (' ...' if len(missing) > 10 else ''))
 
-    with output_path.open('w', newline='') as f:
-        writer = csv.writer(f, delimiter='\t')
-        writer.writerow(['run_accession', 'sample_name', 'mate', 'filename', 'aspera_source', 'ftp_url', 'bytes', 'layout'])
-        file_count = 0
-        for run in run_order:
-            row = api_map[run]
-            ftp_items = [x for x in (row.get('fastq_ftp') or '').split(';') if x]
-            aspera_items = [x for x in (row.get('fastq_aspera') or '').split(';') if x]
-            byte_items = [x for x in (row.get('fastq_bytes') or '').split(';') if x]
-            layout = row.get('library_layout') or ''
-            if not ftp_items or not aspera_items:
-                raise SystemExit(f'no fastq links for {run}')
-            if len(ftp_items) != len(aspera_items):
-                raise SystemExit(f'ftp/aspera item count mismatch for {run}')
-            if byte_items and len(byte_items) != len(ftp_items):
-                raise SystemExit(f'byte/item count mismatch for {run}')
+    with TemporaryDirectory(dir=output_path.parent) as staging:
+        staged = Path(staging) / output_path.name
+        with staged.open('w', newline='') as f:
+            writer = csv.writer(f, delimiter='\t')
+            writer.writerow(['run_accession', 'sample_name', 'mate', 'filename', 'aspera_source', 'ftp_url', 'bytes', 'layout', 'md5'])
+            file_count = 0
+            for run in run_order:
+                row = api_map[run]
+                ftp_items = [x for x in (row.get('fastq_ftp') or '').split(';') if x]
+                aspera_items = [x for x in (row.get('fastq_aspera') or '').split(';') if x]
+                byte_items = [x for x in (row.get('fastq_bytes') or '').split(';') if x]
+                md5_items = row["fastq_md5"].split(";") if row.get("fastq_md5") else []
+                if md5_items and len(md5_items) != len(ftp_items):
+                    raise SystemExit(f"MD5/item count mismatch for {run}")
+                layout = row.get('library_layout') or ''
+                if not ftp_items or not aspera_items:
+                    raise SystemExit(f'no fastq links for {run}')
+                if len(ftp_items) != len(aspera_items):
+                    raise SystemExit(f'ftp/aspera item count mismatch for {run}')
+                if byte_items and len(byte_items) != len(ftp_items):
+                    raise SystemExit(f'byte/item count mismatch for {run}')
 
-            for idx, (ftp, asp) in enumerate(zip(ftp_items, aspera_items), start=1):
-                filename = Path(ftp).name
-                if '@' not in asp:
-                    asp = 'era-fasp@' + asp
-                ftp_url = ftp if ftp.startswith(('http://', 'https://')) else ('https://' + ftp)
-                size = byte_items[idx - 1] if idx - 1 < len(byte_items) else ''
-                writer.writerow([
-                    run,
-                    run2sample.get(run, ''),
-                    idx,
-                    filename,
-                    asp,
-                    ftp_url,
-                    size,
-                    layout,
-                ])
-                file_count += 1
+                for idx, (ftp, asp) in enumerate(zip(ftp_items, aspera_items), start=1):
+                    filename = Path(ftp).name
+                    if '@' not in asp:
+                        asp = 'era-fasp@' + asp
+                    ftp_url = ftp if ftp.startswith(('http://', 'https://')) else ('https://' + ftp)
+                    size = byte_items[idx - 1] if idx - 1 < len(byte_items) else ''
+                    writer.writerow([
+                        run,
+                        run2sample.get(run, ''),
+                        idx,
+                        filename,
+                        asp,
+                        ftp_url,
+                        size,
+                        layout,
+                        md5_items[idx - 1] if md5_items else "",
+                    ])
+                    file_count += 1
+        staged.replace(output_path)
 
     print(f'wrote manifest: {output_path} ({file_count} files, {len(run_order)} runs)')
 

@@ -39,20 +39,15 @@ At minimum, confirm:
 
 Only run the workflow after the user has explicitly approved these settings.
 
-### 1. Prefer a dedicated environment
-Recommend using a **dedicated `syri_env` conda environment** for this workflow instead of mixing these tools into a general-purpose environment.
+### 1. Use the shared environment
 
-Reason:
-- `syri` is sensitive to Python / pandas / numpy combinations
-- newer `pandas 3.x` and `numpy 2.x` can break Syri with errors like:
-  - `ValueError: buffer source array is read-only`
-- keeping `syri_env` isolated makes the workflow reproducible and easier to repair
+Save the workflow as `run_syri.sh` and launch it with `potato-bio-run syri-plotsr bash run_syri.sh`.
 
 ### 2. Always provide a complete pipeline
 When the user asks for this workflow, prefer to generate **one complete end-to-end runnable workflow**, not isolated single commands unless the user explicitly asks for only one step.
 
 That means you should usually provide:
-- environment creation command(s)
+- shared environment launch command
 - input file variable definitions
 - all five analysis steps
 - output file names
@@ -71,28 +66,6 @@ Derived files should remain consistent, for example:
 ---
 
 ## Recommended software environment
-
-### Recommended dedicated environment name
-```bash
-syri_env
-```
-
-### Recommended install command
-Use a dedicated environment and pin the versions that were verified to work together.
-
-```bash
-conda create -n syri_env -c conda-forge -c bioconda \
-  python=3.11 \
-  syri=1.7.1 \
-  plotsr=1.1.1 \
-  mummer4=4.0.1 \
-  numpy=1.26.4 \
-  pandas=2.2.3 \
-  pysam=0.23.3 \
-  scipy=1.17.1 \
-  python-igraph=1.0.0 \
-  -y
-```
 
 ### Verified dependency versions
 These versions were verified in practice for this workflow:
@@ -139,14 +112,11 @@ Optional but often useful later:
 
 ## Recommended full workflow script
 
-Below is the recommended **one-shot complete workflow** template.
+Save as `run_syri.sh` and execute with `potato-bio-run syri-plotsr bash run_syri.sh`.
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
-
-source "${CONDA_SH:-$HOME/miniconda3/etc/profile.d/conda.sh}"
-conda activate syri_env
 
 WORKDIR="/path/to/project_dir"
 REF="$WORKDIR/ref.fa"
@@ -352,12 +322,11 @@ But when the user asks for a workflow, **prefer generating the master script too
 
 ## Example using the observed DM8.1 / DM8.2 naming
 
+Run with `potato-bio-run syri-plotsr bash run_syri.sh`.
+
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
-
-source "${CONDA_SH:-$HOME/miniconda3/etc/profile.d/conda.sh}"
-conda activate syri_env
 
 WORKDIR="/path/to/DM8.1_8.2_align"
 REF="$WORKDIR/DM8.1.no_contig.fa"
@@ -414,27 +383,7 @@ ls -lh ${PREFIX}.syri.out ${PREFIX}.plotsr.pdf
 
 ## Common pitfalls
 
-### 0. micromamba activate fails in Slurm non-interactive shells
-When using `micromamba` inside a Slurm batch script, `micromamba activate <env>` will fail with:
-```text
-critical libmamba Shell not initialized
-'micromamba' is running as a subprocess and can't modify the parent shell.
-```
-because the shell hook is not loaded in non-interactive contexts. The fix is to initialize the shell hook first:
-```bash
-eval "$(/path/to/micromamba shell hook --shell bash)"
-micromamba activate syri_env
-```
-Do NOT rely on `source /etc/profile.d/micromamba.sh` alone — it is insufficient in Slurm.
-
-### 1. Wrong environment
-If `which syri`, `which nucmer`, or `which plotsr` do not point into the dedicated `syri_env`, the workflow may break or become irreproducible.
-
-Check with:
-```bash
-conda activate syri_env
-which nucmer delta-filter show-coords syri plotsr
-```
+Check tool locations with `potato-bio-run syri-plotsr which nucmer delta-filter show-coords syri plotsr`.
 
 ### 2. pandas/numpy too new
 If Syri throws:

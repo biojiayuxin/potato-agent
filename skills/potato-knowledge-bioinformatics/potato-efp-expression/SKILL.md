@@ -54,11 +54,7 @@ python3 "${HERMES_SKILL_DIR}/scripts/query_potato_efp.py" plot DM8.2_chr05G25210
   --transform row_zscore --output "$PWD/efp_plots/DM8.2_chr05G25210_efp_row_zscore.pdf"
 ```
 
-未配置时默认站点为 `https://potato-agent.ynnu.edu.cn`。部署人员可在技能根目录放置
-`api-base-url.txt`，其中只写实际站点根地址；安装了此配置后，上述命令会自动使用该地址。
-也可用 `POTATO_EFP_BASE_URL` 或 `--base-url` 覆盖。优先级为：命令行、环境变量、
-安装配置、默认站点。本机地址应以实际监听地址为准，不假设一定监听 `127.0.0.1`。
-不读取服务器数据库。
+查询地址为 `https://potato-agent.ynnu.edu.cn/api/efp`。
 
 ## API 与结果
 

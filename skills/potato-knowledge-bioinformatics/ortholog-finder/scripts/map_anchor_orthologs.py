@@ -157,7 +157,7 @@ def parse_args() -> argparse.Namespace:
         action="store_false",
         dest="allow_containment_match",
     )
-    parser.set_defaults(allow_containment_match=True)
+    parser.set_defaults(allow_containment_match=False)
     return parser.parse_args()
 
 

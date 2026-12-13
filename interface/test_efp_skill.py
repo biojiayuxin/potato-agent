@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import subprocess
-import sys
+from subprocess import CompletedProcess
 import urllib.parse
 from pathlib import Path
 
@@ -19,10 +18,13 @@ skill = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(skill)
 
 
-def test_skill_cli_search_query_and_download(site, tmp_path):
+def test_skill_cli_search_query_and_download(site, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(skill, "API_ROOT", site + "/api/efp")
+
     def cli(*args):
-        return subprocess.run([sys.executable, str(SCRIPT), *args, "--base-url", site],
-                              capture_output=True, text=True, timeout=30)
+        code = skill.main(list(args))
+        captured = capsys.readouterr()
+        return CompletedProcess(args, code, captured.out, captured.err)
 
     result = cli("source")
     assert result.returncode == 0, result.stderr
@@ -71,20 +73,8 @@ def test_client_rejects_non_pdf_response_before_creating_file(monkeypatch, tmp_p
     assert not output.exists()
 
 
-def test_client_url_selection_and_validation(monkeypatch, tmp_path):
-    config = tmp_path / "api-base-url.txt"
-    monkeypatch.setattr(skill, "INSTALL_BASE_URL_FILE", config)
-    monkeypatch.delenv("POTATO_EFP_BASE_URL", raising=False)
-    assert skill.build_parser().parse_args(["query", "GeneA"]).base_url == skill.DEFAULT_BASE_URL
-    config.write_text("http://10.176.225.185:3000\n", encoding="utf-8")
-    assert skill.build_parser().parse_args(["query", "GeneA"]).base_url == "http://10.176.225.185:3000"
-    monkeypatch.setenv("POTATO_EFP_BASE_URL", "http://127.0.0.1:3000")
-    assert skill.build_parser().parse_args(["query", "GeneA"]).base_url == "http://127.0.0.1:3000"
-    args = skill.build_parser().parse_args(["query", "GeneA", "--base-url", "https://example.org/efp"])
-    assert skill.api_root(args.base_url) == "https://example.org/api/efp"
-    for invalid in ("file:///tmp/data", "https://user:secret@example.org", "https://example.org/efp?gene=x"):
-        with pytest.raises(ValueError):
-            skill.api_root(invalid)
+def test_client_query_url():
+    assert skill.API_ROOT == "https://potato-agent.ynnu.edu.cn/api/efp"
 
 
 def test_preview_proxy_preserves_pdf_and_download_headers(site):

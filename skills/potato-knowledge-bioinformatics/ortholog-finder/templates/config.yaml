@@ -46,7 +46,7 @@ anchor_mapping:
   fallback_enabled: true
   fallback_label: ""
   fallback_min_identity: 90.0
-  allow_containment_match: true
+  allow_containment_match: false
 
 no_suffix:
   enabled: true

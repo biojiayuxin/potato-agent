@@ -22,9 +22,9 @@ Help write broader academic literature reviews using a multi-engine search integ
 ## Capabilities
 
 - **Multi-Source Search**: Find relevant academic papers using Semantic Scholar (S2), OpenAlex (OA), Crossref (CR), and PubMed (PM).
-- **Full Abstracts**: All sources now return complete abstracts (PubMed uses `efetch` for full XML records).
+- Abstract availability depends on the record and source. Crossref results from this client contain bibliographic metadata only.
 - **DOI Extraction**: DOIs are extracted from all sources for cross-referencing and deduplication.
-- **Automatic Deduplication**: When searching multiple sources (`--source all` or `--source both`), results are automatically deduplicated by DOI.
+- **Automatic Deduplication**: When searching multiple sources (`--source all` or `--source both`), results are automatically deduplicated by DOI. Check `source_errors` for failed searches before interpreting empty results.
 - **Polite Access**: Automatic email identification for OpenAlex/Crossref "Polite Pool" (via `USER_EMAIL` env var).
 - **Abstract Reconstruction**: Reconstructs abstracts from OpenAlex inverted index format.
 - **Synthesis**: Group papers by theme and draft review sections based on metadata.

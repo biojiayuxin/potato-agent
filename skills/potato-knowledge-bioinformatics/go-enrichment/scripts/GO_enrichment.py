@@ -343,9 +343,11 @@ def run_go_enrichment(genome: str, input_file: Path, output_file: Path, p_value_
         print("Result rows: 0")
         return
 
+    background_terms = len(go2gene_bg.keys() & go_dag.keys())
+    p_values.extend([1.0] * (background_terms - len(results)))
     _, fdr_values, _, _ = multipletests(p_values, alpha=p_value_cutoff, method="fdr_bh")
     results_df = pd.DataFrame(results)
-    results_df["FDR"] = fdr_values
+    results_df["FDR"] = fdr_values[:len(results)]
     results_df["Enrichment_Ratio"] = (
         (results_df["query_count (k)"] / results_df["query_total (n)"]) /
         (results_df["background_count (K)"] / results_df["background_total (N)"])

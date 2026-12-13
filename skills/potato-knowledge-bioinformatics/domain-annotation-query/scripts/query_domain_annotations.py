@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Query and export protein domain annotations from the current Potato deployment."""
+"""Query and export protein domain annotations from Potato Agent."""
 
 from __future__ import annotations
 
@@ -20,30 +20,10 @@ from pathlib import Path
 from typing import Any, Sequence
 
 
-API_PATH = "/api/genome-annotations"
-INSTALL_BASE_URL_FILE = Path(__file__).resolve().parents[1] / "api-base-url.txt"
+API_ROOT = "https://potato-agent.ynnu.edu.cn/api/genome-annotations"
 MAX_IDS = 5000
 MAX_ASSEMBLIES = 256
 MAX_OFFSET = 100_000_000
-
-
-def deployment_base_url(override: str | None) -> str:
-    if override is not None:
-        return override
-    for name in ("POTATO_DOMAIN_ANNOTATIONS_BASE_URL", "POTATO_GENOME_ANNOTATIONS_BASE_URL",
-                 "INTERFACE_PUBLIC_BASE_URL"):
-        value = os.getenv(name, "").strip()
-        if value:
-            return value
-    if INSTALL_BASE_URL_FILE.is_file():
-        value = INSTALL_BASE_URL_FILE.read_text(encoding="utf-8").strip()
-        if value:
-            return value
-    raise ValueError(
-        "Deployment URL is not configured. Pass the current site's URL with --base-url, "
-        "set POTATO_DOMAIN_ANNOTATIONS_BASE_URL or INTERFACE_PUBLIC_BASE_URL, "
-        "or configure api-base-url.txt in the skill directory."
-    )
 
 
 def bounded_int(minimum: int, maximum: int):
@@ -58,21 +38,9 @@ def bounded_int(minimum: int, maximum: int):
     return parse
 
 
-def api_root(value: str) -> str:
-    parsed = urllib.parse.urlsplit(value.strip().rstrip("/"))
-    if (parsed.scheme not in {"http", "https"} or not parsed.netloc
-            or parsed.username or parsed.password or parsed.query or parsed.fragment):
-        raise ValueError("base URL must be an HTTP(S) URL without credentials, query or fragment")
-    path = parsed.path.rstrip("/")
-    if path not in {"", "/functional-annotation", API_PATH}:
-        raise ValueError("base URL must be the site root, Domain annotation page or API root")
-    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, API_PATH, "", ""))
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--base-url", help="Current deployment URL; otherwise use deployment environment or api-base-url.txt.")
     common.add_argument("--timeout", type=bounded_int(1, 3600), default=120)
     common.add_argument("--indent", type=bounded_int(0, 8), default=2)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -162,9 +130,9 @@ def query_payload(args: argparse.Namespace) -> dict[str, Any]:
     return payload
 
 
-def make_request(args: argparse.Namespace, endpoint: str, *, payload: dict[str, Any] | None = None,
+def make_request(endpoint: str, *, payload: dict[str, Any] | None = None,
                  params: dict[str, Any] | None = None, accept: str = "application/json") -> urllib.request.Request:
-    url = api_root(deployment_base_url(args.base_url)) + "/" + endpoint
+    url = f"{API_ROOT}/{endpoint}"
     if params:
         url += "?" + urllib.parse.urlencode(params)
     headers = {"Accept": accept, "User-Agent": "potato-domain-annotation-query/1.0"}
@@ -228,19 +196,19 @@ def download_export(request: urllib.request.Request, args: argparse.Namespace) -
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
     if args.command in {"metadata", "downloads"}:
-        request = make_request(args, args.command)
+        request = make_request(args.command)
     elif args.command in {"gene", "transcript"}:
         endpoint = "genes" if args.command == "gene" else "transcripts"
-        request = make_request(args, endpoint + "/" + urllib.parse.quote(args.id, safe=""), params={"assembly": args.assembly})
+        request = make_request(endpoint + "/" + urllib.parse.quote(args.id, safe=""), params={"assembly": args.assembly})
     elif args.command == "families":
-        request = make_request(args, "tf-families")
+        request = make_request("tf-families")
     elif args.command == "query":
-        request = make_request(args, "query", payload=query_payload(args))
+        request = make_request("query", payload=query_payload(args))
     else:
         query = query_payload(args)
         version = args.version or query.get("datasetVersion")
         if not version:
-            source = request_json(make_request(args, "metadata"), args.timeout)
+            source = request_json(make_request("metadata"), args.timeout)
             version = source["data"].get("datasetVersion")
             if not isinstance(version, str) or not version:
                 raise RuntimeError("annotation metadata did not provide a datasetVersion")
@@ -249,7 +217,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                    "tables": args.table or ["genes"]}
         if args.selected_json:
             payload["selection"] = read_json(args.selected_json, list)
-        request = make_request(args, "export", payload=payload, accept="application/zip")
+        request = make_request("export", payload=payload, accept="application/zip")
         return download_export(request, args)
     return request_json(request, args.timeout)
 

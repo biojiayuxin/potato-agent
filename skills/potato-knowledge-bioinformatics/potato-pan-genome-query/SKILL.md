@@ -61,16 +61,16 @@ python3 "${HERMES_SKILL_DIR}/scripts/query_pan_genome.py" metadata
 python3 "${HERMES_SKILL_DIR}/scripts/query_pan_genome.py" genomes
 ```
 
-按精确 gene ID 查询所属 orthogroup：
+用数据集中的原始成员 ID 查询所属 orthogroup（本例为 `OG0000001`）：
 
 ```bash
-python3 "${HERMES_SKILL_DIR}/scripts/query_pan_genome.py" gene DM8.2_chr01G00010
+python3 "${HERMES_SKILL_DIR}/scripts/query_pan_genome.py" gene DMv8_2__DM8.2_chr01G11500.1
 ```
 
 如果相同 gene ID 可能出现在多个基因组，指定 genome：
 
 ```bash
-python3 "${HERMES_SKILL_DIR}/scripts/query_pan_genome.py" gene DM8.2_chr01G00010 \
+python3 "${HERMES_SKILL_DIR}/scripts/query_pan_genome.py" gene DMv8_2__DM8.2_chr01G11500.1 \
   --genome DMv8_2
 ```
 
@@ -105,15 +105,6 @@ python3 "${HERMES_SKILL_DIR}/scripts/query_pan_genome.py" members OG0000001 \
 python3 "${HERMES_SKILL_DIR}/scripts/query_pan_genome.py" members OG0000001 \
   --genome DMv8_2 --limit 100
 ```
-
-仅用于部署测试的地址覆盖示例：
-
-```bash
-python3 "${HERMES_SKILL_DIR}/scripts/query_pan_genome.py" metadata \
-  --base-url http://10.186.0.25:3000
-```
-
-不要把测试地址写入技能或持久化环境配置；正常使用始终保留公开 HTTPS 默认值。
 
 ## API 参考
 

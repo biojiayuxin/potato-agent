@@ -1,6 +1,6 @@
 ---
 name: dap-seq-analysis
-description: DAP-Seq / ChIP-like paired-end Snakemake workflow for potato or plant TF binding data. Use when the user asks to perform DAP-Seq analysis; validates required references and samples, prepares config-driven Snakemake workflow, checks/installs software with micromamba/mamba/conda, and submits confirmed runs to Slurm.
+description: DAP-Seq / ChIP-like paired-end Snakemake workflow for potato or plant TF binding data. Use when the user asks to perform DAP-Seq analysis; validates required references and samples, prepares config-driven Snakemake workflow, checks the shared dapseq environment, and submits confirmed runs to Slurm.
 version: 1.0.0
 metadata:
   hermes:
@@ -92,18 +92,13 @@ ERF1_rep2	ERF1	2	/path/ERF1_rep2_R1.fq.gz	/path/ERF1_rep2_R2.fq.gz	input	no
 
 ### 4.1 必需命令 / 软件
 
-运行前检查：
+运行前检查共享环境和系统 Snakemake：
 
 ```bash
 snakemake --version
-bwa 2>&1 | head -5
-samtools --version
-macs2 --version
-python3 --version
-python3 -c "import yaml; print('PyYAML OK')"
-Rscript --version
-Rscript -e "suppressPackageStartupMessages({library(ChIPseeker); library(GenomicFeatures); library(txdbmaker)}); cat('R packages OK\n')"
-findMotifsGenome.pl 2>&1 | head -5
+potato-bio-run dapseq which bwa samtools macs2 Rscript findMotifsGenome.pl
+potato-bio-run dapseq python -c "import yaml"
+potato-bio-run dapseq Rscript -e "library(ChIPseeker); library(GenomicFeatures); library(txdbmaker)"
 ```
 
 推荐优先按本参考环境版本补齐分析依赖。Snakemake 使用系统环境中已安装的命令，不在任务环境中固定版本或重复安装：
@@ -132,49 +127,6 @@ findMotifsGenome.pl 2>&1 | head -5
 - R/Bioconductor 包：`ChIPseeker`、`GenomicFeatures`、`txdbmaker`
 - HOMER：`findMotifsGenome.pl`
 
-### 4.2 安装优先级
-
-如果软件缺失，优先使用系统已有环境管理器：
-
-1. `micromamba`
-2. `mamba`
-3. `conda`
-
-在本服务器，若 `command -v micromamba` 为空，也应检查常见路径：
-
-```bash
-/opt/micromamba/bin/micromamba --version
-source /etc/profile.d/micromamba.sh
-```
-
-### 4.3 推荐环境创建命令
-
-推荐在任务目录或用户指定位置创建独立环境，用于 BWA、samtools、R 包、HOMER 等分析依赖；不要把 Snakemake 加入该任务环境。MACS2 优先通过 `pip` 在环境内源码安装，避免预编译包兼容性问题：
-
-```bash
-/opt/micromamba/bin/micromamba create -y \
-  -p /path/to/DAP-Seq.<job_id>/envs/dapseq \
-  -c conda-forge -c bioconda \
-  python=3.11.15 pip pyyaml=6.0.3 bwa=0.7.19 samtools=1.23.1 \
-  r-base=4.5.3 bioconductor-chipseeker=1.46.1 \
-  bioconductor-genomicfeatures=1.62.0 bioconductor-txdbmaker=1.6.2 \
-  homer=5.1
-
-/opt/micromamba/bin/micromamba run -p /path/to/DAP-Seq.<job_id>/envs/dapseq \
-  pip install --no-cache-dir macs2==2.2.9.1
-```
-
-运行时优先使用：
-
-```bash
-snakemake --version
-/opt/micromamba/bin/micromamba run -p /path/to/env Rscript --version
-```
-
-如果 `homer` 在 conda 环境中安装失败，需明确说明并单独安装/配置 HOMER；不要在没有 `findMotifsGenome.pl` 的情况下提交正式流程。
-
----
-
 ## 5. 工作目录生成
 
 ### 5.1 推荐目录结构
@@ -197,7 +149,6 @@ DAP-Seq.<job_id>/
 │   ├── 06_sum_chipseeker.py
 │   ├── run_chipseeker_summary.sh
 │   └── run_all.sh
-├── envs/
 └── results/
 ```
 
@@ -316,15 +267,7 @@ bash -n scripts/02_call_peaks.sh
 bash -n scripts/05_homer_motif.sh
 bash -n scripts/run_chipseeker_summary.sh
 bash -n scripts/run_all.sh
-snakemake -s Snakefile --configfile config/config.yaml -n --printshellcmds
-```
-
-如果分析依赖来自 micromamba 环境，先固定系统 Snakemake 路径，再把任务环境加入 `PATH`：
-
-```bash
-SNAKEMAKE_BIN="$(command -v snakemake)"
-export PATH="$PWD/envs/dapseq/bin:$PATH"
-"$SNAKEMAKE_BIN" -s Snakefile --configfile config/config.yaml -n --printshellcmds
+bash scripts/run_all.sh --dry-run
 ```
 
 **如果 dry-run 报错，必须先修复，不得提交 Slurm。**
@@ -376,19 +319,8 @@ cd /path/to/DAP-Seq.<job_id>
 export XDG_CACHE_HOME="$PWD/.cache"
 mkdir -p "$XDG_CACHE_HOME" logs
 
-SNAKEMAKE_BIN="$(command -v snakemake)"
-export PATH="$PWD/envs/dapseq/bin:$PATH"
-
-"$SNAKEMAKE_BIN" -s Snakefile \
-  --configfile config/config.yaml \
-  --cores <CPUS> \
-  --rerun-incomplete \
-  --printshellcmds \
-  --show-failed-logs \
-  > logs/pipeline.log 2>&1
+exec bash scripts/run_all.sh --cores "$SLURM_CPUS_PER_TASK" > logs/pipeline.log 2>&1
 ```
-
-如果不使用 micromamba 环境，则可省略 `PATH` 调整，直接使用系统 `snakemake`。
 
 ### 10.2 提交命令
 
@@ -431,22 +363,7 @@ bash "$SLURM_SKILL_DIR/scripts/job-status.sh" <JOBID>
 
 ## 11. 常见问题与处理
 
-### 缺少 Rscript 或 ChIPseeker 包
-
-不要跳过 `chipseeker_annotate`。安装 R 与 Bioconductor 包后再运行：
-
-```bash
-micromamba install -p envs/dapseq -c conda-forge -c bioconda \
-  r-base bioconductor-chipseeker bioconductor-genomicfeatures
-```
-
-### 缺少 HOMER
-
-不要提交 `homer_motif` 规则。先安装或配置 `findMotifsGenome.pl`：
-
-```bash
-micromamba install -p envs/dapseq -c conda-forge -c bioconda homer
-```
+预检报缺少 R 包或 HOMER 时，先核对共享环境，再提交依赖该工具的规则。
 
 ### `samtools rmdup` 不可用
 

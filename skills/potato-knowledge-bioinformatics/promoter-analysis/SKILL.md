@@ -229,7 +229,7 @@ core_start = Position + index_of_first_uppercase_base
 core_end   = Position + index_of_last_uppercase_base
 ```
 
-4. If the promoter FASTA is exactly ATG-upstream and oriented gene 5'→3', report:
+4. Pass `--atg-upstream` only for a single sequence ending immediately before ATG in gene 5'→3' orientation. The script then reports:
 
 ```text
 relative_core_start_to_ATG = core_start - (sequence_length + 1)

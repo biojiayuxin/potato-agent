@@ -6,6 +6,10 @@ REF = config["inputs"]["ref"]
 QRY = config["inputs"]["qry"]
 THREADS = int(config.get("resources", {}).get("threads", 1))
 
+MATCH_MODE = config["nucmer"].get("match_mode", "--maxmatch")
+if MATCH_MODE not in ("", "--maxmatch", "--mum"):
+    raise ValueError('match_mode must be "", "--maxmatch" or "--mum"')
+
 REF_ORDER = f"results/orders/{PROJECT}.ref.order.tsv"
 QRY_ORDER = f"results/orders/{PROJECT}.qry.order.tsv"
 DELTA = f"results/nucmer/{PROJECT}.delta"
@@ -51,7 +55,7 @@ rule nucmer_align:
         delta=DELTA
     threads: THREADS
     params:
-        match_mode=config["nucmer"].get("match_mode", "--maxmatch"),
+        match_mode=MATCH_MODE,
         minmatch=config["nucmer"].get("minmatch", 100),
         mincluster=config["nucmer"].get("mincluster", 500),
         maxgap=config["nucmer"].get("maxgap", 1000),

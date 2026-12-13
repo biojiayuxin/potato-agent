@@ -68,7 +68,7 @@ scripts/GO_enrichment.py
 shared_data/go-basic.obo
 ```
 
-若缺失必需文件，停止并报告缺失路径，不要猜测替代文件。E4-63 的映射文件可从 `E4-63.unified_ID.gff3` 重新生成，详见 `references/e4-63-id-mapping.md`。
+若缺失必需文件，停止并报告缺失路径。
 
 ## 运行流程
 
