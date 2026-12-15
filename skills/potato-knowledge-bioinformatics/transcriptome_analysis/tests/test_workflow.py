@@ -99,16 +99,22 @@ class TestWorkflow(Workdir):
         rnaseq.initialize(self.root)
         self.out = self.root / "03-deseq2"
 
-    def run_pipeline(self, config, dry=False):
+    def run_pipeline(self, config, dry=False, *, targets=(), expected_error=None):
         # JSON is a YAML subset and preserves numeric-looking labels.
         (self.root / "config.yaml").write_text(json.dumps(config))
         cmd = ["potato-bio-run", "rnaseq", "snakemake", "--cores", "2", "--show-failed-logs"]
         if dry:
             cmd.extend(["-n", "-p"])
+        cmd.extend(targets)
         proc = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, timeout=180,
                               env=dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1"))
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        return proc.stdout + proc.stderr
+        log = proc.stdout + proc.stderr
+        if expected_error is None:
+            self.assertEqual(proc.returncode, 0, log)
+        else:
+            self.assertNotEqual(proc.returncode, 0, log)
+            self.assertIn(expected_error, log)
+        return log
 
     def table(self, name):
         with (self.out / name).open() as stream:
@@ -124,6 +130,45 @@ class TestWorkflow(Workdir):
         self.assertIn("-1 00-fastp/p_R1.fq.gz -2 00-fastp/p_R2.fq.gz", log)
         self.assertIn("prepDE.py3 -i 02-stringtie/samples.tsv", log)
         self.assertNotIn("deseq2_analysis", log)
+
+    def test_analysis_plan_while_index_is_being_written(self):
+        self.sheet.write_text(
+            "sample\tgroup\tlayout\tR1\n"
+            "a\tA\tSE\ta.fq\nb\tA\tSE\tb.fq\nc\tB\tSE\tc.fq\n"
+        )
+        (self.root / "ref.fa").write_text(">ref\nACGT\n")
+        config = {"genome_fasta": "ref.fa", "hisat2_index_prefix": "idx",
+                  "gff_file": "ref.gff", "groups": {"control": "A"}}
+        # Simulate the first shard appearing after DAG creation but before the
+        # analysis_plan worker reloads the Snakefile. No timing assumptions.
+        with (self.root / "Snakefile").open("a") as handle:
+            handle.write('\n\nonstart:\n    Path("idx.1.ht2").write_text("partial")\n')
+        self.run_pipeline(config, targets=["analysis_plan"])
+        self.assertEqual([r["sample"] for r in self.table("design.tsv")], ["a", "b", "c"])
+        self.assertEqual(self.table("contrasts.tsv")[0]["name"], "B_vs_A")
+
+        # The same partial index must be rejected at the next workflow startup.
+        self.run_pipeline(config, dry=True, expected_error="Incomplete HISAT2 index")
+        self.assertEqual((self.root / "idx.1.ht2").read_text(), "partial")
+
+    def test_existing_index_requires_eight_nonempty_files(self):
+        self.sheet.write_text("sample\tlayout\tR1\na\tSE\ta.fq\n")
+        for name in ("ref.fa", "ref.gff", "a.fq"):
+            (self.root / name).touch()
+        for ext in ("ht2", "ht2l"):
+            with self.subTest(extension=ext):
+                prefix = f"index-{ext}"
+                config = {"genome_fasta": "ref.fa", "hisat2_index_prefix": prefix,
+                          "gff_file": "ref.gff", "quantify_only": True}
+                parts = [self.root / f"{prefix}.{i}.{ext}" for i in range(1, 9)]
+                for path in parts[:-1]:
+                    path.write_bytes(b"index")
+                parts[-1].touch()
+                self.run_pipeline(config, dry=True, expected_error="Incomplete HISAT2 index")
+                parts[-1].write_bytes(b"index")
+                log = self.run_pipeline(config, dry=True)
+                self.assertNotIn("hisat2-build", log)
+                self.assertIn(f"-x {prefix}", log)
 
     def synthetic(self, groups, blocks):
         ids = [f"{i:02d}" for i in range(len(groups))]

@@ -61,7 +61,11 @@ if READS:
     else:
         if not GENOME or not Path(GENOME).is_file():
             raise ValueError("Provide a complete HISAT2 index or genome_fasta")
-        if any(Path(p).exists() for ext in ("ht2", "ht2l") for p in index_parts(ext)):
+        # Workers reload this file while hisat2_index may still be writing.
+        # Only the main process can identify shards left over before this run.
+        if workflow.is_main_process and any(
+            Path(p).exists() for ext in ("ht2", "ht2l") for p in index_parts(ext)
+        ):
             raise ValueError("Incomplete HISAT2 index. Choose a clean index prefix to rebuild.")
         BUILD_INDEX = True
         extension = "ht2l" if Path(GENOME).stat().st_size >= 4_000_000_000 else "ht2"
