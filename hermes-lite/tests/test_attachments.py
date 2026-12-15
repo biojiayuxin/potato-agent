@@ -65,6 +65,13 @@ def test_detect_file_drop_classifies_non_image(tmp_path: Path) -> None:
     }
 
 
+def test_detect_file_drop_recognizes_camera_extensions(tmp_path: Path) -> None:
+    for suffix in (".MPO", ".HEIC", ".heif", ".heics", ".heifs", ".HIF", ".avif"):
+        attachment = tmp_path / f"camera{suffix}"
+        attachment.touch()
+        assert detect_file_drop(str(attachment))["is_image"]
+
+
 def test_detect_file_drop_ignores_natural_language_and_missing_paths() -> None:
     assert detect_file_drop("please explain this image") is None
     assert detect_file_drop("") is None

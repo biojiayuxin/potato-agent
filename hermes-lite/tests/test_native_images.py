@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import copy
+import io
 import json
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image
+from pillow_heif import from_pillow
 
 from potato_hermes_lite.attachments import build_image_prompt, normalize_attachments
 from potato_hermes_lite.image_tools import load_image, read_image
@@ -29,6 +31,113 @@ def test_local_image_bytes_and_true_mime_are_preserved(tmp_path, monkeypatch):
     assert base64.b64decode(url.split(",", 1)[1]) == path.read_bytes()
     assert str(path) in output["text_summary"]
     assert "Inspect the labels" in output["content"][0]["text"]
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "WEBP", "GIF"])
+def test_native_formats_keep_original_bytes_despite_phone_extension(tmp_path, fmt):
+    path = tmp_path / "photo.HEIC"
+    Image.new("RGB", (32, 24), "orange").save(path, fmt)
+    result = load_image(path)
+    assert result["mime"] == f"image/{fmt.lower()}"
+    assert base64.b64decode(result["url"].split(",", 1)[1]) == path.read_bytes()
+
+
+@pytest.mark.parametrize("kind", ["MPO", "Ultra HDR", "HEIF"])
+def test_phone_photo_uses_upright_primary_without_rewriting_source(tmp_path, kind):
+    path = tmp_path / "camera.jpg"
+    primary = Image.new("RGB", (160, 96), "red")
+    primary.paste("blue", (80, 0, 160, 96))
+    exif = Image.Exif()
+    exif[274] = 6  # 90 degrees clockwise
+    exif[271] = "camera manufacturer"
+    if kind == "HEIF":
+        from_pillow(primary).save(path, exif=exif.tobytes(), tile_size=64)
+    else:
+        xmp = b'<rdf:Description hdrgm:Version="1.0"/>' if kind == "Ultra HDR" else b""
+        primary.save(path, "MPO", save_all=True, exif=exif, xmp=xmp,
+                     append_images=[Image.new("L", (32, 32), 50)])
+        with Image.open(path) as src:
+            assert src.format == ("JPEG" if kind == "Ultra HDR" else "MPO")
+
+    original = path.read_bytes()
+    parts = build_image_prompt("look", [{"path": str(path), "content_type": "image/jpeg"}],
+                               [], supports_vision=True)
+    loaded = load_image(path)
+    assert parts[1]["image_url"]["url"] == loaded["url"]
+    assert (loaded["mime"], loaded["width"], loaded["height"]) == ("image/jpeg", 96, 160)
+    payload = base64.b64decode(loaded["url"].split(",", 1)[1])
+    assert len(payload) == loaded["size_bytes"]
+    with Image.open(io.BytesIO(payload)) as img:
+        assert img.format == "JPEG" and img.size == (96, 160)
+        assert "mp" not in img.info and "xmp" not in img.info and not img.getexif()
+        assert img.getpixel((48, 20))[0] > 230
+        assert img.getpixel((48, 140))[2] > 230
+    assert path.read_bytes() == original
+
+
+def test_heif_primary_is_not_always_the_first_frame(tmp_path):
+    path = tmp_path / "upload.bin"
+    heif = from_pillow(Image.new("RGB", (32, 32), "red"))
+    heif.add_from_pillow(Image.new("RGB", (64, 96), "blue"))
+    heif.save(path, primary_index=1)
+    parts = build_image_prompt("look", [{"path": str(path), "name": "photo.HEIF"}],
+                               [], supports_vision=True)
+    result = asyncio.run(read_image(str(path)))
+    assert result["content"][1] == parts[1]
+    assert (result["meta"]["width"], result["meta"]["height"]) == (64, 96)
+    data = base64.b64decode(parts[1]["image_url"]["url"].split(",", 1)[1])
+    with Image.open(io.BytesIO(data)) as img:
+        assert img.getpixel((16, 16))[2] > 230
+
+
+def test_gateway_attaches_heic_bytes_without_a_filename(runtime_paths, monkeypatch):
+    from tests.test_tui_contract import _import_server, _prompt_session, _request
+
+    server = _import_server()
+    session = _prompt_session(SimpleNamespace())
+    monkeypatch.setattr(server, "_sess", lambda *args: (session, None))
+    monkeypatch.setattr(server, "_hermes_home", runtime_paths.hermes_home)
+    encoded = io.BytesIO()
+    from_pillow(Image.new("RGB", (96, 64), "blue")).save(encoded)
+    response = _request(server, "image.attach_bytes", {
+        "session_id": "s", "data": "data:image/heic;base64," + base64.b64encode(encoded.getvalue()).decode(),
+    })
+    meta = response["result"]
+    assert meta["path"].endswith(".heic")
+    assert (meta["width"], meta["height"]) == (96, 64)
+    assert session["attached_images"] == [meta["path"]]
+    parts = build_image_prompt("look", [], session["attached_images"], supports_vision=True)
+    assert parts[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+
+def test_transparent_avif_keeps_alpha_as_png(tmp_path):
+    path = tmp_path / "photo.avif"
+    Image.new("RGBA", (64, 48), (10, 50, 100, 80)).save(path, "AVIF")
+    loaded = load_image(path)
+    assert loaded["mime"] == "image/png"
+    with Image.open(io.BytesIO(base64.b64decode(loaded["url"].split(",", 1)[1]))) as img:
+        assert img.format == "PNG" and img.getpixel((8, 8))[3] == 80
+
+
+def test_phone_images_still_enforce_size_pixel_and_decode_limits(tmp_path, monkeypatch):
+    from potato_hermes_lite import image_tools
+
+    path = tmp_path / "phone.heic"
+    from_pillow(Image.new("RGB", (64, 64), "red")).save(path)
+    raw = path.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(image_tools, "MAX_IMAGE_BYTES", len(raw) - 1)
+        with pytest.raises(ValueError, match="input limit"):
+            load_image(path)
+    with monkeypatch.context() as patch:
+        patch.setattr(Image, "MAX_IMAGE_PIXELS", 4000)
+        with pytest.raises(ValueError, match="validated"):
+            load_image(path)
+    path.write_bytes(raw[:32])
+    with pytest.raises(ValueError, match="could not be read"):
+        build_image_prompt("look", [{"path": str(path)}], [], supports_vision=True)
+    error = json.loads(asyncio.run(read_image(str(path))))["error"]
+    assert str(path) not in error and "HEIC" in error
 
 
 def test_remote_image_is_loaded_not_forwarded_as_a_url(tmp_path, monkeypatch):

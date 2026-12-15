@@ -27,8 +27,15 @@ dependency installation are outside this runtime.
 
 Image attachments are sent as native image content to a model whose trusted
 catalog snapshot has `supports_vision: true` (the default). An explicit
-`supports_vision: false` rejects image inputs. `read_image` reads original PNG/JPEG/WebP/GIF
-bytes from local paths or safe HTTP(S) sources, including rendered PDF pages.
+`supports_vision: false` rejects image inputs. Attachments and `read_image` preserve
+ordinary PNG, JPEG, WebP and GIF bytes from local paths or safe HTTP(S) sources,
+including rendered PDF pages. The loader recognizes camera formats by content,
+even when an MPO or HEIC file has a `.jpg` suffix. For MPO, JPEGs with a
+multi-picture index (including Ultra HDR), HEIC/HEIF and AVIF, it decodes the
+primary image, applies orientation and sends a single JPEG or a PNG with alpha.
+This in-memory copy excludes EXIF, extra frames and HDR gain maps. The original
+file stays intact. HEIC decoding uses the pinned `pillow-heif` wheel in the Lite
+runtime.
 `browser_vision` captures original screenshot pixels without auxiliary inference.
 The old `vision_analyze` registration and image inference implementation are
 retired. Its Python compatibility import only returns an error directing callers

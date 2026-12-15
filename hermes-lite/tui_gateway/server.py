@@ -452,10 +452,14 @@ def _image_meta(path: Path) -> dict:
 
     raise_if_read_blocked(str(path))
     try:
-        from PIL import Image
+        from potato_hermes_lite.image_tools import MAX_IMAGE_BYTES, open_attachment_image
 
-        with Image.open(path) as img:
+        if path.stat().st_size > MAX_IMAGE_BYTES:
+            return meta
+        with path.open("rb") as stream, open_attachment_image(stream) as img:
             width, height = img.size
+            if img.format in {"JPEG", "MPO", "AVIF"} and img.getexif().get(274) in (5, 6, 7, 8):
+                width, height = height, width
         meta["width"] = int(width)
         meta["height"] = int(height)
         meta["token_estimate"] = _estimate_image_tokens(int(width), int(height))
@@ -5090,6 +5094,12 @@ def _sniff_image_ext(img_bytes: bytes, filename: str = "") -> str:
         if suffix:
             return suffix
     head = img_bytes[:16]
+    if head[4:8] == b"ftyp":
+        from pillow_heif import get_file_mimetype
+
+        mime = get_file_mimetype(head).removesuffix("-sequence")
+        if mime in {"image/heic", "image/heif", "image/avif"}:
+            return "." + mime.split("/")[1]
     if head.startswith(b"RIFF") and head[8:12] == b"WEBP":
         return ".webp"
     for sig, ext in _IMAGE_MAGIC:
@@ -5140,7 +5150,7 @@ def _(rid, params: dict) -> dict:
         ``data:image/...;base64,`` prefix and embedded whitespace. ``data`` is
         an accepted alias for older desktop builds.
       filename / ext (str, optional): extension hint. Without it, magic bytes
-        identify PNG/JPEG/GIF/WebP/BMP, falling back to ``.png``.
+        identify PNG/JPEG/GIF/WebP/BMP, HEIC/HEIF and AVIF, falling back to ``.png``.
     """
     session, err = _sess(params, rid)
     if err:

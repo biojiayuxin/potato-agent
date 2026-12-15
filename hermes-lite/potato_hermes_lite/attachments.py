@@ -8,7 +8,10 @@ from urllib.parse import unquote, urlparse
 
 
 IMAGE_EXTENSIONS = frozenset(
-    {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".tif", ".svg", ".ico"}
+    {
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".tif", ".svg", ".ico",
+        ".mpo", ".heic", ".heif", ".heics", ".heifs", ".hif", ".avif",
+    }
 )
 
 

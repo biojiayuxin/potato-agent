@@ -1,4 +1,4 @@
-"""Load original image bytes for the main model, without auxiliary inference."""
+"""Load model-ready images without auxiliary inference or changing source files."""
 
 from __future__ import annotations
 
@@ -8,16 +8,56 @@ import json
 import tempfile
 import warnings
 from pathlib import Path
+from typing import TYPE_CHECKING, BinaryIO
 
 from tools.registry import registry
 from tools.vision_tools import _download_image, _validate_image_url_async
 
+if TYPE_CHECKING:
+    from PIL import Image
+
 MAX_IMAGE_BYTES = 50 * 1024 * 1024
 SUPPORTED_FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif"}
+IMAGE_FORMAT_HELP = "PNG/JPEG/WebP/GIF, MPO, HEIC/HEIF or AVIF"
+
+
+def open_attachment_image(stream: BinaryIO) -> Image.Image:
+    """Identify an image by content for both attachment metadata and model input."""
+    from PIL import Image
+
+    if stream.read(8)[4:] == b"ftyp":
+        # Importing this plugin registers the HEIF decoder once, even for a .jpg path.
+        from pillow_heif import HeifImagePlugin  # noqa: F401
+
+    stream.seek(0)
+    return Image.open(stream)
+
+
+def _encode_photo(img: Image.Image) -> tuple[bytes, str]:
+    """Decode just the primary image and discard camera metadata and auxiliary layers."""
+    from PIL import ImageOps
+
+    # Pillow opens MPO on the base JPEG. HEIF can declare a different primary
+    # frame, and libheif has already applied its container rotation.
+    ImageOps.exif_transpose(img, in_place=True)
+    profile = img.info.get("icc_profile")
+    img.info.clear()
+    output = io.BytesIO()
+    if img.has_transparency_data:
+        img.save(output, format="PNG", icc_profile=profile)
+        mime = "image/png"
+    else:
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        img.save(output, format="JPEG", quality=92, icc_profile=profile)
+        mime = "image/jpeg"
+    if output.tell() > MAX_IMAGE_BYTES:
+        raise ValueError("Converted image exceeds the 50 MiB limit")
+    return output.getvalue(), mime
 
 
 def load_image(path: Path) -> dict:
-    """Validate decoded image content, but preserve every original byte."""
+    """Preserve native images byte-for-byte and normalize phone photos in memory."""
     from agent.file_safety import raise_if_read_blocked
     from PIL import Image
 
@@ -30,12 +70,16 @@ def load_image(path: Path) -> dict:
             raise ValueError("Image is empty or exceeds the 50 MiB input limit")
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(raw)) as img:
-                mime = SUPPORTED_FORMATS.get(img.format)
-                if mime is None:
-                    raise ValueError("Unsupported image format; render or convert to PNG, JPEG, WebP or GIF")
+            with open_attachment_image(io.BytesIO(raw)) as img:
+                # Pillow reports some Ultra HDR gain-map files as JPEG with an MP index.
+                if img.format in {"MPO", "HEIF", "AVIF"} or (img.format == "JPEG" and "mp" in img.info):
+                    raw, mime = _encode_photo(img)
+                elif img.format in SUPPORTED_FORMATS:
+                    mime = SUPPORTED_FORMATS[img.format]
+                    img.verify()
+                else:
+                    raise ValueError(f"Unsupported image format. Use {IMAGE_FORMAT_HELP}")
                 width, height = img.size
-                img.verify()
         return {"url": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}",
                 "size_bytes": len(raw), "width": width, "height": height, "mime": mime}
     except ValueError:
@@ -86,12 +130,12 @@ async def read_image(image_url: str, question: str = ""):
         # Do not expose source paths, URL credentials or transport details in errors/logs.
         return json.dumps({"success": False, "error":
                           "Image could not be loaded. Check access, size (50 MiB maximum), and format "
-                          "(PNG/JPEG/WebP/GIF); regenerate it or upload it again. No visual analysis was performed."})
+                          f"({IMAGE_FORMAT_HELP}). Regenerate it or upload it again. No visual analysis was performed."})
 
 
 READ_IMAGE_SCHEMA = {
     "name": "read_image",
-    "description": "Load a local image or HTTP(S) image into your visual context. Use after rendering PDF pages or crops to PNG. Returns original pixels for you to inspect, without a separate vision model.",
+    "description": "Load a local or HTTP(S) image into your visual context. Use after rendering PDF pages or crops to PNG. For MPO, HEIC/HEIF and AVIF photos, inspect the primary image. No separate vision model is used.",
     "parameters": {"type": "object", "properties": {
         "image_url": {"type": "string", "description": "Local image path or HTTP(S) URL"},
         "question": {"type": "string", "description": "Optional focus for your inspection"},

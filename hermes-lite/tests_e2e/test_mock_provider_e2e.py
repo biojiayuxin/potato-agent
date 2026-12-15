@@ -737,6 +737,46 @@ def test_native_upload_and_read_image_reach_main_model_and_reload_after_resume(t
         assert not any(_image_urls(r) for r in provider.state.requests if not r.get("stream"))
 
 
+@pytest.mark.parametrize("api_mode", ["chat_completions", "codex_responses"])
+def test_phone_photos_reach_main_model_as_primary_images(tmp_path, api_mode):
+    import base64
+    import io
+
+    from PIL import Image
+    from pillow_heif import from_pillow
+
+    hdr = tmp_path / "hdr.jpg"
+    Image.new("RGB", (96, 64), "red").save(
+        hdr, "MPO", save_all=True, append_images=[Image.new("RGB", (32, 32), "black")]
+    )
+    heic = tmp_path / "photo.HEIC"
+    from_pillow(Image.new("RGB", (64, 96), "blue")).save(heic)
+    config = {"id": "vision", "model": "mock-model", "provider": "custom", "api_mode": api_mode,
+              "context_length": 128000, "reasoning_effort": "low", "supports_vision": True}
+    plans = [{"kind": "tool", "name": "read_image", "arguments": {"image_url": str(heic)}},
+             {"kind": "text", "text": "Compared photos"}]
+    with MockProvider(plans) as provider:
+        with GatewayProcess(tmp_path / "gateway", provider, api_mode=api_mode) as gateway:
+            sid = gateway.rpc("session.create", {"cwd": str(gateway.work), "model_config": config})["session_id"]
+            gateway.rpc("prompt.submit", {
+                "session_id": sid, "text": "Compare the photos",
+                "attachments": [{"path": str(hdr), "content_type": "image/jpeg"},
+                                {"path": str(heic), "content_type": "application/octet-stream"}],
+            })
+            completed = _payload(gateway.wait_event("message.complete", session_id=sid))
+            assert completed["status"] == "complete", gateway.diagnostics()
+            calls = [r for r in provider.state.requests if r.get("stream")]
+            assert len(calls) == 2
+            urls = _image_urls(calls[0])
+            assert len(urls) == 2
+            for url, size, channel in zip(urls, [(96, 64), (64, 96)], [0, 2], strict=True):
+                assert url.startswith("data:image/jpeg;base64,")
+                with Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))) as img:
+                    assert img.format == "JPEG" and img.size == size
+                    assert img.getpixel((10, 10))[channel] > 230
+            assert _image_urls(calls[1]) == [*urls, urls[1]]
+
+
 def test_pdf_selected_page_render_then_native_read_image(tmp_path):
     import base64
     import io
