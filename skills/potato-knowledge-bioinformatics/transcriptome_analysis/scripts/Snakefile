@@ -1,209 +1,214 @@
-# ============================================================
-# RNA-seq Snakemake 流程 (v2.3)
-# 功能：构建索引 → 质控 → 比对 → 定量 → 差异分析
-# ============================================================
-
-import os
+# Standard bulk RNA-seq workflow. Configure the analysis in config.yaml and the sample sheet.
+import csv
+import shlex
+import sys
 from pathlib import Path
 
-# 加载配置文件
+sys.path.insert(0, workflow.basedir)
+import rnaseq
+
 configfile: "config.yaml"
 
-# 参数提取（增加兼容性处理）
-INPUT_DIR = os.path.abspath(config["input_dir"])
-GFF_FILE = os.path.abspath(config["gff_file"])
+rnaseq.validate_settings(config)
+SHEET = Path(config.get("sample_sheet", "groups.txt"))
+ROWS = rnaseq.read_samples(SHEET)
+SAMPLES = list(ROWS)
+if config.get("samples") and sorted(config["samples"]) != sorted(SAMPLES):
+    raise ValueError("Legacy samples and sample_sheet must contain the same sample IDs")
+
 THREADS = config.get("threads", 8)
-READ_LENGTH = config.get("read_length", 150)
-CONTROL_GROUP = config["groups"]["control"]
-TREAT_GROUP = config["groups"]["treatment"]
-SAMPLES = config["samples"]
-FASTP_EXTRA = config.get("fastp_extra", "")
-FASTP_TIMEOUT = config.get("fastp_timeout", "3h")
-FASTP_KILL_AFTER = config.get("fastp_kill_after", "5m")
+EXTERNAL = config.get("count_matrix", "")
+QUANT_ONLY = config.get("quantify_only", False)
+COUNTS = EXTERNAL or "02-stringtie/gene_count_matrix.csv"
+READS, BAMS = ({}, {}) if EXTERNAL else rnaseq.inputs(config, SHEET, ROWS)
+GFF = config.get("gff_file", "")
+if not EXTERNAL and not GFF:
+    raise ValueError("Provide gff_file for StringTie")
 
-INDEX_PREFIX = config.get("hisat2_index_prefix", "01-hisat2/index/genome")
-GENOME_FASTA = config.get("genome_fasta") or ""
+TARGETS = []
+if not EXTERNAL:
+    TARGETS += [COUNTS, "02-stringtie/transcript_count_matrix.csv"]
+if not QUANT_ONLY:
+    METADATA, CONTRASTS = rnaseq.design(config, ROWS)
+    DE_TARGETS = ["03-deseq2/" + filename for filename in (
+        "normalized_counts.tsv", "summary.tsv", "pca_plot.pdf",
+        "sample_correlations.tsv", "sample_similarity.pdf",
+    )]
+    for contrast, num, den in CONTRASTS[1:]:
+        prefix = "03-deseq2/" if len(CONTRASTS) == 2 else f"03-deseq2/{contrast}/"
+        DE_TARGETS += [prefix + f for f in ("deseq2_result.xls", "MA_plot.pdf", "volcano_plot.pdf")]
+    if config.get("shared", False):
+        DE_TARGETS.append("03-deseq2/shared_changes.tsv")
+    TARGETS += DE_TARGETS
 
 
-def index_parts(extension):
-    return [f"{INDEX_PREFIX}.{n}.{extension}" for n in range(1, 9)]
-
-
-for extension in ("ht2", "ht2l"):
-    INDEX_FILES = index_parts(extension)
-    if all(Path(p).is_file() and Path(p).stat().st_size for p in INDEX_FILES):
-        BUILD_INDEX = False
-        break
-else:
-    if not GENOME_FASTA or not Path(GENOME_FASTA).is_file():
-        raise ValueError("Provide a complete HISAT2 index (.1–8.ht2 or .1–8.ht2l) or a genome_fasta file")
-    if any(Path(p).is_file() and not Path(p).stat().st_size
-           for ext in ("ht2", "ht2l") for p in index_parts(ext)):
-        raise ValueError("Empty HISAT2 index component; choose a clean prefix for the rebuild")
-    BUILD_INDEX = True
-    # Select a large index explicitly for references approaching the 4 GiB limit.
-    extension = "ht2l" if Path(GENOME_FASTA).stat().st_size >= 4_000_000_000 else "ht2"
-    INDEX_FILES = index_parts(extension)
-LARGE_INDEX = "--large-index" if extension == "ht2l" else ""
-
-# ============================================================
-# 目标规则
-# ============================================================
 rule all:
-    input:
-        INDEX_FILES,
-        # QC 结果
-        expand("00-fastp/{sample}_R1.fq.gz", sample=SAMPLES),
-        # 比对结果
-        expand("01-hisat2/{sample}_hisat.sort.bam", sample=SAMPLES),
-        # 定量矩阵
-        "02-stringtie/gene_count_matrix.csv",
-        "02-stringtie/transcript_count_matrix.csv",
-        # 差异分析结果
-        "03-deseq2/deseq2_result.xls",
-        "03-deseq2/MA_plot.pdf",
-        "03-deseq2/volcano_plot.pdf",
-        "03-deseq2/pca_plot.pdf"
+    input: TARGETS
 
-# ============================================================
-# 步骤0：构建 HISAT2 索引
-if BUILD_INDEX:
-    rule hisat2_index:
-        input:
-            fasta=GENOME_FASTA
+
+if READS:
+    INDEX_PREFIX = config.get("hisat2_index_prefix", "01-hisat2/index/genome")
+    GENOME = config.get("genome_fasta", "")
+
+    def index_parts(extension):
+        return [f"{INDEX_PREFIX}.{n}.{extension}" for n in range(1, 9)]
+
+    for extension in ("ht2", "ht2l"):
+        INDEX_FILES = index_parts(extension)
+        if all(Path(p).is_file() and Path(p).stat().st_size for p in INDEX_FILES):
+            BUILD_INDEX = False
+            break
+    else:
+        if not GENOME or not Path(GENOME).is_file():
+            raise ValueError("Provide a complete HISAT2 index or genome_fasta")
+        if any(Path(p).exists() for ext in ("ht2", "ht2l") for p in index_parts(ext)):
+            raise ValueError("Incomplete HISAT2 index. Choose a clean index prefix to rebuild.")
+        BUILD_INDEX = True
+        extension = "ht2l" if Path(GENOME).stat().st_size >= 4_000_000_000 else "ht2"
+        INDEX_FILES = index_parts(extension)
+    LARGE_INDEX = "--large-index" if extension == "ht2l" else ""
+
+    if BUILD_INDEX:
+        rule hisat2_index:
+            input: fasta=GENOME
+            output: [ensure(p, non_empty=True) for p in INDEX_FILES]
+            threads: THREADS
+            log: "logs/hisat2_index.log"
+            shell:
+                "hisat2-build {LARGE_INDEX} -p {threads} {input.fasta:q} {INDEX_PREFIX:q} > {log:q} 2>&1"
+
+    FASTP = r"""
+        timeout --kill-after={params.grace:q} {params.timeout:q} fastp -w {threads} \
+            {params.io:q} -j {output.json:q} -h {output.html:q} {params.extra:q} > {log:q} 2>&1
+        if grep -Ei 'ERROR:|invalid FASTQ|different read numbers|ignore the unmatched reads' {log:q}; then
+            exit 1
+        fi
+    """
+
+    rule fastp:
+        input: lambda wc: READS[wc.sample]
         output:
-            [ensure(p, non_empty=True) for p in INDEX_FILES]
+            r1="00-fastp/{sample}_R1.fq.gz",
+            r2="00-fastp/{sample}_R2.fq.gz",
+            json="00-fastp/{sample}.json",
+            html="00-fastp/{sample}.html"
+        log: "logs/fastp/{sample}.log"
+        threads: min(THREADS, 16)
+        params:
+            io=lambda wc, input, output: ["-i", input[0], "-I", input[1], "-o", output.r1, "-O", output.r2],
+            grace=config.get("fastp_kill_after", "5m"),
+            timeout=config.get("fastp_timeout", "3h"),
+            extra=shlex.split(config.get("fastp_extra", ""))
+        shell: FASTP
+
+    use rule fastp as fastp_single with:
+        output:
+            r1="00-fastp/{sample}_SE.fq.gz",
+            json="00-fastp/single/{sample}.json",
+            html="00-fastp/single/{sample}.html"
+        params:
+            io=lambda wc, input, output: ["-i", input[0], "-o", output.r1]
+
+    def cleaned_reads(wc):
+        mates = ["R1", "R2"] if len(READS[wc.sample]) == 2 else ["SE"]
+        return [f"00-fastp/{wc.sample}_{m}.fq.gz" for m in mates]
+
+    rule hisat2_align:
+        input:
+            reads=cleaned_reads,
+            idx=INDEX_FILES
+        output:
+            bam="01-hisat2/{sample}_hisat.sort.bam",
+            bai="01-hisat2/{sample}_hisat.sort.bam.bai"
         threads: THREADS
-        log:
-            "logs/hisat2_index.log"
+        log: "logs/hisat2/{sample}.log"
+        params:
+            index=INDEX_PREFIX,
+            workers=lambda wc, threads: max(1, threads - 1),
+            reads=lambda wc, input: (["-U", input.reads[0]] if len(input.reads) == 1
+                                     else ["-1", input.reads[0], "-2", input.reads[1]]),
+            extra=shlex.split(config.get("hisat2_extra", ""))
         shell:
-            "hisat2-build {LARGE_INDEX} -p {threads} {input.fasta:q} {INDEX_PREFIX:q} > {log:q} 2>&1"
+            r"""
+            hisat2 {LARGE_INDEX} -p {params.workers} -x {params.index:q} \
+                {params.extra:q} {params.reads:q} 2> {log:q} | samtools sort -o {output.bam:q} -
+            samtools quickcheck {output.bam:q}
+            samtools index {output.bam:q} {output.bai:q}
+            """
 
-# ============================================================
-# 步骤1：原始数据质控（fastp）
-# ============================================================
-rule fastp:
-    input:
-        r1 = lambda wildcards: os.path.join(INPUT_DIR, f"{wildcards.sample}_R1.fq.gz"),
-        r2 = lambda wildcards: os.path.join(INPUT_DIR, f"{wildcards.sample}_R2.fq.gz")
-    output:
-        r1 = "00-fastp/{sample}_R1.fq.gz",
-        r2 = "00-fastp/{sample}_R2.fq.gz",
-        json = "00-fastp/{sample}.json",
-        html = "00-fastp/{sample}.html"
-    threads: THREADS
-    params:
-        extra = FASTP_EXTRA,
-        timeout = FASTP_TIMEOUT,
-        kill_after = FASTP_KILL_AFTER
-    shell:
-        """
-        mkdir -p 00-fastp
-        timeout --kill-after={params.kill_after} {params.timeout} fastp \
-              -i {input.r1} -o {output.r1} \
-              -I {input.r2} -O {output.r2} \
-              -j {output.json} \
-              -h {output.html} \
-              -w {threads} \
-              {params.extra}
-        """
 
-# ============================================================
-# 步骤2：参考基因组比对（hisat2 + samtools）
-# ============================================================
-rule hisat2_align:
-    input:
-        r1 = "00-fastp/{sample}_R1.fq.gz",
-        r2 = "00-fastp/{sample}_R2.fq.gz",
-        idx = INDEX_FILES
-    output:
-        bam = "01-hisat2/{sample}_hisat.sort.bam",
-        bai = "01-hisat2/{sample}_hisat.sort.bam.bai"
-    threads: THREADS
-    params:
-        index = INDEX_PREFIX
-    shell:
-        """
-        hisat2 {LARGE_INDEX} -p {threads} -x {params.index} \
-               -1 {input.r1} -2 {input.r2} \
-               -S 01-hisat2/{wildcards.sample}.sam
+if not EXTERNAL:
+    rule stringtie_quant:
+        input:
+            bam=lambda wc: BAMS.get(wc.sample, f"01-hisat2/{wc.sample}_hisat.sort.bam"),
+            annotation=GFF
+        output:
+            gtf=ensure("02-stringtie/{sample}_stringtie/{sample}.gtf", non_empty=True),
+            abundance="02-stringtie/{sample}_stringtie/{sample}_gene_abundance.txt"
+        log: "logs/stringtie/{sample}.log"
+        threads: THREADS
+        params: extra=shlex.split(config.get("stringtie_extra", ""))
+        shell:
+            r"""
+            stringtie {input.bam:q} -G {input.annotation:q} -p {threads} \
+                -o {output.gtf:q} -A {output.abundance:q} -B -e {params.extra:q} > {log:q} 2>&1
+            """
 
-        samtools view -@ {threads} -bS 01-hisat2/{wildcards.sample}.sam \
-            -o 01-hisat2/{wildcards.sample}.bam
+    # Only the requested samples may enter prepDE, even if this directory contains old GTFs.
+    rule gtf_list:
+        input:
+            expand("02-stringtie/{sample}_stringtie/{sample}.gtf", sample=SAMPLES)
+        output: "02-stringtie/samples.tsv"
+        params: samples=SAMPLES
+        run:
+            with open(output[0], "w", encoding="utf-8") as handle:
+                for sample, path in zip(params.samples, input, strict=True):
+                    print(sample, path, sep="\t", file=handle)
 
-        samtools sort -@ {threads} 01-hisat2/{wildcards.sample}.bam \
-            -o {output.bam}
+    rule prep_count_matrix:
+        input:
+            script="prepDE.py3",
+            manifest=rules.gtf_list.output,
+            gtfs=rules.gtf_list.input
+        output:
+            gene=ensure("02-stringtie/gene_count_matrix.csv", non_empty=True),
+            transcript=ensure("02-stringtie/transcript_count_matrix.csv", non_empty=True)
+        params: read_length=config.get("read_length", 150)
+        log: "logs/prepDE.log"
+        shell:
+            "python3 {input.script:q} -i {input.manifest:q} -g {output.gene:q} "
+            "-t {output.transcript:q} -l {params.read_length} > {log:q} 2>&1"
 
-        samtools index {output.bam} {output.bai}
 
-        rm -f 01-hisat2/{wildcards.sample}.sam 01-hisat2/{wildcards.sample}.bam
-        """
+if not QUANT_ONLY:
+    rule analysis_plan:
+        input: sheet=str(SHEET), helper="rnaseq.py"
+        output:
+            metadata="03-deseq2/design.tsv",
+            comparisons="03-deseq2/contrasts.tsv"
+        params:
+            metadata=METADATA,
+            comparisons=CONTRASTS
+        run:
+            for path, table in zip(output, [params.metadata, params.comparisons]):
+                with open(path, "w", encoding="utf-8", newline="") as handle:
+                    csv.writer(handle, delimiter="\t", lineterminator="\n").writerows(table)
 
-# ============================================================
-# 步骤3：表达定量（stringtie）
-# ============================================================
-rule stringtie_quant:
-    input:
-        "01-hisat2/{sample}_hisat.sort.bam"
-    output:
-        gtf = "02-stringtie/{sample}_stringtie/{sample}.gtf",
-        abundance = "02-stringtie/{sample}_stringtie/{sample}_gene_abundance.txt"
-    threads: THREADS
-    params:
-        gff = GFF_FILE
-    shell:
-        """
-        mkdir -p 02-stringtie/{wildcards.sample}_stringtie
-        stringtie {input} \
-            -G {params.gff} \
-            -p {threads} \
-            -o {output.gtf} \
-            -A {output.abundance} \
-            -B -e
-        """
-
-rule prep_count_matrix:
-    input:
-        expand("02-stringtie/{sample}_stringtie/{sample}.gtf", sample=SAMPLES)
-    output:
-        gene = "02-stringtie/gene_count_matrix.csv",
-        transcript = "02-stringtie/transcript_count_matrix.csv"
-    params:
-        read_length = READ_LENGTH
-    shell:
-        """
-        # 使用任务目录中的脚本执行矩阵生成
-        python3 prepDE.py3 \
-            -i 02-stringtie \
-            -g {output.gene} \
-            -t {output.transcript} \
-            -l {params.read_length}
-        """
-
-# ============================================================
-# 步骤4：差异分析（DESeq2）
-# ============================================================
-rule deseq2_analysis:
-    input:
-        count_matrix = "02-stringtie/gene_count_matrix.csv",
-        groups = "groups.txt"
-    output:
-        result = "03-deseq2/deseq2_result.xls",
-        ma = "03-deseq2/MA_plot.pdf",
-        volcano = "03-deseq2/volcano_plot.pdf",
-        pca = "03-deseq2/pca_plot.pdf"
-    params:
-        control = CONTROL_GROUP,
-        treat = TREAT_GROUP
-    shell:
-        """
-        mkdir -p 03-deseq2
-        Rscript run_deseq2.R
-        """
-
-# ============================================================
-# 辅助规则
-# ============================================================
-rule clean:
-    shell:
-        "rm -rf 00-fastp 01-hisat2 02-stringtie 03-deseq2 logs"
+    rule deseq2_analysis:
+        input:
+            script="run_deseq2.R",
+            counts=COUNTS,
+            metadata=rules.analysis_plan.output.metadata,
+            comparisons=rules.analysis_plan.output.comparisons
+        output: [ensure(p, non_empty=True) for p in DE_TARGETS]
+        params:
+            alpha=config.get("alpha", 0.05),
+            lfc=config.get("min_abs_log2fc", 1),
+            minimum=config.get("min_total_count", 10),
+            shared=int(config.get("shared", False))
+        log: "logs/deseq2.log"
+        shell:
+            r"""
+            Rscript {input.script:q} {input.counts:q} {input.metadata:q} {input.comparisons:q} \
+                {params.alpha} {params.lfc} {params.minimum} {params.shared} > {log:q} 2>&1
+            """

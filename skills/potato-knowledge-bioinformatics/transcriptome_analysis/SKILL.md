@@ -1,374 +1,98 @@
 ---
 name: transcriptome_analysis
-description: 植物转录组全流程分析，基于 Snakemake 流程框架，从原始 fastq 测序数据完成质控、比对、定量到差异表达基因筛选的完整分析。支持断点续传、并行执行、自动跳过已完成步骤。使用场景：RNA-seq 数据分析、差异表达基因鉴定、转录组水平的比较分析等需求。
----
-# 转录组分析技能（Snakemake 版）
-
-基于 Snakemake 的 RNA-seq 全流程分析，支持断点续传和并行执行。
-
-## 0. 工作模式
-
-**核心思路**：智能体收集参数 → 在任务目录生成流程文件 → 向用户展示核心参数与关键代码供检查 → 用户确认无误后由智能体提交运行
-
-```
-任务目录结构：
-$WORK/
-├── Snakefile          # Snakemake 流程文件（核心）
-├── config.yaml        # 参数配置
-├── groups.txt         # 分组信息
-├── prepDE.py3         # count 矩阵生成脚本
-├── run_deseq2.R       # DESeq2 分析脚本
-└── readme.md          # 说明文档
-```
-
+description: "植物 bulk RNA-seq 转录组分析。对 FASTQ、已比对 BAM 或原始基因计数进行质控、表达定量、样本一致性评估和差异表达分析。使用内置 Snakemake 流程，支持不等重复、多组比较、配对及批次调整。"
+version: 3.0.0
+platforms: [linux]
+metadata:
+  hermes:
+    tags: [bioinformatics, RNA-seq, transcriptomics, Snakemake, StringTie, DESeq2]
+    related_skills: [slurm-for-long-running-tasks, ena-fastq-download, scientific-data-visualization]
 ---
 
-## 1. 执行流程
+# 转录组分析
 
-### 步骤 1：收集参数
+对常规有参考基因组和注释的 bulk RNA-seq，直接在任务目录使用内置流程。由智能体判断实验设计、比较方向、质控参数和交付形式。
 
-向用户确认以下信息：
+**默认执行 fastp → HISAT2 / samtools → StringTie → 原版 prepDE.py3 → DESeq2。** 从已有的合格中间数据接续。使用技能提供的 Snakefile 和辅助脚本，不要只运行到 BAM 就另装 featureCounts、手写计数或另建一套定量流程。增加组别、重复、图表、交集或特定文件格式都可以保留定量步骤。
 
-| 参数 | 说明 | 示例 |
-|------|------|------|
-| INPUT_DIR | 原始数据目录 | `/data/rna_seq/fastq` |
-| GENOME_FASTA | 参考基因组 FASTA 文件 | `/data/reference/genome.fasta` |
-| GFF_FILE | 基因注释文件 | `/data/reference/genes.gff3` |
-| HISAT2_INDEX_PREFIX | hisat2 索引前缀（若不提供则自动构建） | `01-hisat2/index/genome` |
-| THREADS | 线程数 | `8` |
-| READ_LENGTH | read 长度 | `150` |
-| FASTP_TIMEOUT | fastp 单样本超时时间，防止假死 | `3h` |
-| FASTP_KILL_AFTER | fastp 超时后强杀等待时间 | `5m` |
-| SAMPLES | 样本列表 | `["CK1", "CK2", "Treat1", "Treat2"]` |
-| CONTROL_GROUP | 对照组名 | `CK` |
-| TREAT_GROUP | 处理组名 | `Treat` |
+用户指定了其他方法，或核实数据类型、分析目标与模板不兼容时，按需要调整相关步骤。记录理由、受影响的步骤和验证依据。工具路径、配置或交付格式出错时先修复对应问题。特殊统计模型只需在任务副本中扩展统计环节。不要修改安装目录。
 
-**数据命名要求**：`{样本名}_R1.fq.gz` 和 `{样本名}_R2.fq.gz`
+## 1. 先判断分析起点和实验单位
 
-**混合文库注意事项**：若输入目录同时包含 single-end 与 paired-end 数据，或 FASTQ 位于 ENA/SRA 风格的按 run 分子目录中（如 `SRRxxxx/SRRxxxx.fastq.gz`、`SRRxxxx/SRRxxxx_1.fastq.gz`、`SRRxxxx/SRRxxxx_2.fastq.gz`），必须先生成 manifest（至少包含 `run/sample/layout/r1/r2` 列）再驱动流程；不要强行假设所有样本都满足统一的 `_R1/_R2` 命名规则。**单文件 run 的判定应以每个 run 目录内 FASTQ 文件数为准，而不是仅看 FASTQ header 中的 `/1` 或 `/2` 标记；若一个 run 只有 1 个 FASTQ 文件，即使 header 显示 `@... 1/1` 或 `@... 1/2`，也不能可靠拆分回双端，应按单端处理。对于本地只缺失一个 mate 的“半个 paired-end run”，不要仅凭 manifest 的 paired 标记继续按 PE 跑；应先核对实际文件数，再决定是转为 single-end、排除，还是补下载缺失 mate。**
+- 读取样本表、元数据和用户要求。核对生物学样本、文库、技术 run、处理、对照、配对及批次。多条 lane 或重复测序不能充当独立重复。保留原始编号到分析 ID 的映射。
+- 每行一个分析样本。组数和每组重复数均由实际数据决定，允许不等重复。按用户问题确定方向，不从字母顺序、编号或表格顺序猜对照。仅在无法从已有信息确定关键设计时询问。
+- 只要求定量或没有足够独立重复时可配置 `quantify_only: true`。对已有计数矩阵核实来源和单位，TPM、FPKM、归一化值不能直接用于原始计数模型。
+- 明确要求自主完成时直接在授权范围内执行。用户要求先审阅时，展示核心参数和运行计划，等确认后再提交。平台权限审批仍按实际要求处理。
 
-**run 级命名建议**：若同一 biological sample 对应多个 ENA/SRA runs，不要直接用 `sample_name` 作为全部中间文件和结果目录名，否则不同 runs 会互相覆盖。应在 manifest 中增加唯一 `sample_id`（推荐格式 `{sample_name}__{run}`），并以 `sample_id` 作为 fastp/BAM/StringTie 输出前缀；最终 TPM/count 矩阵的列名也应使用该唯一 `sample_id`。如果后续确需合并 technical runs，应在定量完成后单独设计 merge 规则，而不是在原始 run 级流程中直接覆盖。
+## 2. 复制模板，填写任务配置
 
-**补下载后重新纳入原则**：若执行计划中曾因缺失 mate 暂时排除部分 paired-end runs，而用户说明缺失 FASTQ 已重新下载，应重新扫描实际 FASTQ 文件与元数据（如 `data_list*.txt`、`logs_ena_fastq/ena_fastq_manifest.tsv`），用“R1 与 R2 均实际存在”作为纳入标准重新生成 manifest；不要沿用旧计划中的排除清单。生成后必须验证：manifest 行数等于完整 PE run 数、`sample_id` 唯一、`r1/r2` 路径缺失数为 0，并明确列出此前异常 runs 已纳入。
-
----
-
-### 步骤 2：检查依赖
+用 `skill_view` 返回的 `skill_dir` 定位技能。设置 `WORK` 为本次任务目录，执行一次初始化。
 
 ```bash
-potato-bio-run rnaseq which fastp hisat2 samtools stringtie snakemake python3 R
-potato-bio-run rnaseq Rscript -e "library(DESeq2)"
+python3 "${HERMES_SKILL_DIR}/scripts/rnaseq.py" "$WORK"
+cd "$WORK"
 ```
 
-**FASTQ 完整性预检（新增建议）**：如果 `fastp` 在后台长时间无进展、日志只停留在 `Detecting adapter sequence...`，或日志出现 `ERROR: igzip: encountered while decompressing file`、`ERROR: sequence and quality have different length`，优先怀疑**输入 FASTQ / gzip 文件损坏或截断**，不要先把问题归咎于 fastp 安装本身。建议先对可疑输入做：
+该命令复制 `scripts/` 下的 `Snakefile`、`rnaseq.py`、`config.yaml`、`prepDE.py3`、`run_deseq2.R`，遇到同名文件会停止。恢复任务时复用原目录。需要查看源文件可调用 `skill_view(name="transcriptome_analysis", file_path="scripts/Snakefile")`，附件列表未列出某种扩展名时仍可按相对路径读取。
 
-```bash
-gzip -t sample.fastq.gz
-zcat sample.fastq.gz | head -8
-```
+填写 `config.yaml`，将 `sample_sheet` 指向有表头的 TSV。已有表格满足约定即可直接使用，缺少必要列时在任务目录整理一份。常规任务只需改配置和样本表。
 
-必要时可先对单个样本做小规模 smoke test；若 `gzip -t` 失败，通常应重新下载原始 FASTQ，而不是仅重装 fastp。已验证在本机上，即使更换到另一版 fastp，损坏输入仍可能表现为卡住或超时，因此该类问题的根因通常在输入数据。
+| 数据起点 | 需要准备的列和配置 |
+|---|---|
+| 原始读段 | 表中提供 `sample, group, R1, R2`，读段路径相对样本表。单端写明 `layout=SE` 并留空 R2。填写 `genome_fasta` 或完整索引前缀、`gff_file` 和实际 `read_length`。 |
+| 已排序 BAM | 表中提供 `sample, group, bam`，路径相对样本表。核对参考版本、排序及链特异性后配置 `gff_file`。 |
+| 原始基因计数 | 表中提供 `sample, group`，另设 `count_matrix` 为 CSV 或 TSV。首列是基因 ID，其余列名与样本 ID 一一对应。 |
+| 仅定量 | FASTQ 或 BAM 起点下可省略 `group`。已有计数且只要求描述性统计时直接基于计数作图汇总。 |
 
-**fastp 卡死/假死防护（Snakemake 规则级别）**：若遇到 fastp 进程长期存活、clean FASTQ 可能已写出但 `.json/.html` 未生成、日志为空或不再更新的情况，应在生成的 `Snakefile` 的 `rule fastp` shell 命令中给 fastp 加 GNU `timeout` 包装，而不是只依赖人工发现后 kill。推荐在配置中提供 `fastp_timeout`（默认 `3h`）与 `fastp_kill_after`（默认 `5m`），并在 fastp 命令前写：
+各配置路径相对任务目录。原有 `groups.txt` 的 `sample_name` 列和 `input_dir` 命名方式仍可使用。样本 ID 含空格或路径符号时先建立安全别名。
 
-```bash
-timeout --kill-after={params.kill_after} {params.timeout} fastp \
-  -w {threads} \
-  -i "{input.r1}" \
-  -I "{input.r2}" \
-  -o "{output.r1}" \
-  -O "{output.r2}" \
-  -h "{output.html}" \
-  -j "{output.json}" \
-  {params.extra} \
-  > "{log}" 2>&1
-```
-
-说明：正常样本不会受影响；若单个 fastp 超过设定时间，Snakemake 会把该 rule 判定为失败并清理可能不完整的输出，后续可断点重跑该样本，避免一个假死进程长期占用后台任务。若同一数据重跑后快速完成，通常提示是 fastp/多线程/I/O 偶发卡死，而不是持续性 FASTQ 损坏；但仍应先对原始 FASTQ 做 `gzip -t` 或 MD5 复核。
-
-**不要把 fastp 输出存在当作原始 FASTQ 完整性的证据**：已验证 `fastp 1.3.3` 在某些 gzip 尾部 CRC/length 错误或 FASTQ 尾部异常时，可能在日志中写出 `ERROR: sequence and quality have different length:`、`Your FASTQ may be invalid, please check the tail of your FASTQ file`、`WARNING: different read numbers ...`、`Ignore the unmatched reads`，但仍以成功退出码结束并生成 `.clean.fastq.gz`、`.json`、`.html`，从而被 Snakemake 判定为完成。遇到“gzip 检查失败但 fastp 已完成”的矛盾时，应以 `gzip -t`/CRC 结果和 fastp 日志中的 invalid FASTQ 警告为准；这些 fastp 结果不应直接进入 HISAT2/StringTie。建议交叉核对：
-
-```bash
-# 1) 从 gzip_integrity_failed.tsv 取 sample_id/run/mate
-# 2) 检查对应 fastp 日志是否含异常而非只看输出文件是否存在
-grep -E 'ERROR:|Your FASTQ may be invalid|different read numbers|Ignore the unmatched reads' logs/fastp/{sample_id}.log
-# 3) 修复策略：重下载损坏 FASTQ 后，删除或强制重跑受影响 sample_id 的 fastp 输出
-```
-
-注意：文件大小等于 ENA manifest `bytes` 也不能完全证明 gzip 内容正确；CRC/ISIZE 不一致时，`gzip -t` 仍会失败，应重新下载。
-
-**大批量 FASTQ gzip 完整性检测（Slurm 后台模式）**：当用户要求对全部 FASTQ 做 gzip 完整性检测且“不要长时间占用前台窗口”时，应生成独立检测目录并提交 Slurm 后台任务，而不是在前台循环 `gzip -t`。推荐布局：
-
-```text
-paired_end/00-gzip-check/
-├── scripts/
-│   ├── check_fastq_gzip_integrity.py
-│   ├── run_gzip_integrity_check.sh
-│   └── gzip_integrity_check.slurm.sh
-├── logs/
-└── latest -> results_YYYYMMDD_HHMMSS
-```
-
-实现要点：
-1. 以 paired-end manifest（如 `samples.manifest.tsv`，包含 `run/sample_id/r1/r2`）为准展开 R1/R2 文件列表；不要重新扫描目录猜测样本。
-2. Python 检测脚本用 `ProcessPoolExecutor` 并发调用 `gzip -t`（或等价 gzip 流读取），输出：`gzip_integrity_results.tsv`、`gzip_integrity_failed.tsv`、`gzip_integrity_summary.json`、`gzip_integrity_progress.log`，全部通过时写 `gzip_integrity.ok`，有失败时写 `gzip_integrity.failed` 并以非零退出。
-3. 提交前只做轻量验证：`python3 -m py_compile`、`bash -n`、以及 `--limit 1` 的单文件 smoke test；不要在前台完整检测全部 FASTQ。
-4. Slurm wrapper 建议按数据量设置如 `--cpus-per-task=16`、`--mem=16G`、`--time=08:00:00`，用 `slurm-for-long-running-tasks/scripts/submit-job.sh --script ...` 提交，并立即用 `list-jobs.sh` / `job-status.sh JOBID` 确认进入 RUNNING/PENDING。
-5. 向用户汇报时给出 Job ID、检测文件总数、`latest/gzip_integrity_progress.log`、`logs/slurm-JOBID.out/.err`、完成后结果文件路径；不要声称检测已完成，除非已经读取 summary/marker 验证。
-
-
----
-
-### 步骤 3：生成流程文件
-
-#### 3.1 创建任务目录
-
-```bash
-WORK="$PWD/{jobID}"
-mkdir -p "$WORK"
-```
-
-#### 3.2 生成 Snakefile（核心）
-
-**这是最关键的文件，定义了整个分析流程的运行代码。**
-
-Snakefile 包含以下规则：
-
-| 规则 | 功能 | 输入 | 输出 | 参数参考 |
-|------|------|------|------|----------|
-| `hisat2_index` | 构建 HISAT2 索引 | genome_fasta | .ht2 索引文件 | `references/02-hisat2.md` |
-| `fastp` | 质量控制 | R1/R2 fastq | 质控后 fastq + 报告 | `references/01-fastp.md` |
-| `hisat2_align` | 比对 | 质控后 fastq + 索引 | 排序 BAM | `references/02-hisat2.md` |
-| `stringtie_quant` | 定量 | BAM + GFF | GTF + 丰度表 | `references/03-stringtie.md` |
-| `prep_count_matrix` | 生成矩阵 | 各样本 GTF | count 矩阵 CSV | `references/04-prepDE.md` |
-| `deseq2_analysis` | 差异分析 | count 矩阵 + 分组 | 结果 + 图表 | `references/05-deseq2.md` |
-
-**完整 Snakefile 模板**：`${HERMES_SKILL_DIR}/scripts/Snakefile`
-
-**要求**：优先基于 `scripts/Snakefile` 模板填充生成，不要从零自由生成。
-
-**若技能目录中未实际提供 `scripts/` 模板与 `references/` 文档文件**（例如本地仅安装了 `SKILL.md`），则应：
-1. 明确记录模板资产缺失；
-2. 依据本技能中列出的规则、输入输出约定和用户当前数据布局，生成**自包含**的 Snakefile / config / 辅助脚本；
-3. 在 readme.md 中写明这是基于技能规范生成的 fallback workflow；
-4. 不要因为模板缺失而阻塞任务。
-
-**智能体生成 Snakefile 时必须参考 `references/` 目录下的参数文档；若这些参考文件缺失，则以主技能文档中的参数约定为准，并在 readme.md 记录该情况。**
-
----
-
-#### 3.3 生成 config.yaml
+按实际研究问题选一种比较方式。以下名称仅演示方向。
 
 ```yaml
-input_dir: "/data/rna_seq/fastq"
-genome_fasta: "/data/reference/genome.fasta"
-hisat2_index_prefix: "01-hisat2/index/genome"
-gff_file: "/data/reference/genes.gff3"
-threads: 8
-read_length: 150
-fastp_extra: ""
-fastp_timeout: "3h"
-fastp_kill_after: "5m"
-samples:
-  - CK1
-  - CK2
-  - Treat1
-  - Treat2
+# 共同对照。省略 treatments 时比较其余所有组与对照。
 groups:
-  control: "CK"
-  treatment: "Treat"
+  control: "baseline"
+  treatments: ["early", "late"]
 ```
 
-**说明**：
-- `genome_fasta`：参考基因组 FASTA 文件，用于构建索引
-- `hisat2_index_prefix`：索引前缀。优先复用完整的 .1–8.ht2 或 .1–8.ht2l，缺件时提供参考 FASTA 以构建索引
-- `fastp_timeout` / `fastp_kill_after`：用于在 `rule fastp` 中包装 GNU `timeout`，防止 fastp 偶发假死长期占用后台任务；默认 `3h` 后终止，额外等待 `5m` 后强杀。
-
----
-
-#### 3.4 生成 groups.txt
-
-**注意**：prepDE.py3 会自动处理样本名中的 `_stringtie` 后缀，groups.txt 中直接使用原始样本名即可。
-
-```
-sample_name	group
-CK1	CK
-CK2	CK
-Treat1	Treat
-Treat2	Treat
+```yaml
+# 自定义比较。groups 保持模板空值。每一对按 [分子, 分母] 解释。
+contrasts: [["early", "baseline"], ["late", "early"]]
 ```
 
----
+- 对同一实验单位的前后配对，在表中增加个体列并配置 `covariates: [plant]`。要控制可分离的批次效应，可用 `covariates: [batch]`。独立重复编号通常不作配对或批次变量。
+- 仅在需要所有所选比较的同向交集时设置 `shared: true`。复杂交互、连续时间、部分比较的交集等见 `references/05-deseq2.md`。
+- 按问题选择过滤与显著性参数。默认总计数至少 10、`padj < 0.05`、`|log2FC| ≥ 1`。不要把参数默认值当作用户要求。
 
-#### 3.5 生成 prepDE.py3
+## 3. 运行和验收
 
-参考：`${HERMES_SKILL_DIR}/scripts/references/04-prepDE.md`
-
-可直接复制：
-```bash
-cp "${HERMES_SKILL_DIR}/scripts/prepDE.py3" "$WORK/"
-```
-
----
-
-#### 3.6 生成 run_deseq2.R
-
-参考：`${HERMES_SKILL_DIR}/scripts/references/05-deseq2.md`
-
-核心内容（需根据实际分组修改）：
-```r
-CONTROL_GROUP <- "CK"      # 对照组名称
-TREAT_GROUP <- "Treat"     # 处理组名称
-```
-
-模板：`${HERMES_SKILL_DIR}/scripts/run_deseq2.R`
-
----
-
-#### 3.7 生成 readme.md
-
-记录：
-- 分析参数
-- 运行命令
-- 输出文件说明
-
----
-
-### 步骤 4：用户检查与执行前确认
-
-向用户展示生成的文件、核心参数、关键代码片段和运行计划，等待用户确认：
-
-```
-📋 流程文件已生成：
-
-📁 任务目录: $WORK/
-📄 输入数据: /data/rna_seq/fastq (4 个样本)
-🧬 参考基因组 FASTA: /data/reference/genome.fasta
-🗂 HISAT2 索引前缀: 01-hisat2/index/genome
-📝 注释文件: /data/reference/genes.gff3
-⚡ 线程数: 8
-
-📊 分组信息:
-  - 对照组 (CK): CK1, CK2
-  - 处理组 (Treat): Treat1, Treat2
-
-📦 已生成文件:
-  - Snakefile (流程定义)
-  - config.yaml (参数配置)
-  - groups.txt (分组信息)
-  - prepDE.py3 (count 矩阵脚本)
-  - run_deseq2.R (差异分析脚本)
-  - readme.md (说明文档)
-
-🔎 请用户重点检查：
-  - config.yaml 中的输入目录、参考基因组、注释文件、线程数、样本名、分组名
-  - Snakefile 中的 rule all、hisat2_index、fastp、hisat2_align、stringtie_quant、prep_count_matrix、deseq2_analysis
-  - run_deseq2.R 中的 CONTROL_GROUP 与 TREAT_GROUP
-
-▶️ 计划执行命令:
-  cd "$WORK"
-  potato-bio-run rnaseq snakemake -n --cores 1
-  通过 slurm-for-long-running-tasks 提交批处理脚本。
-
-**要求**：`snakemake -j {threads}` 中的线程数必须与 `config.yaml` 中的 `threads` 保持一致。
-```
-
-**要求**：智能体必须在此步骤向用户展示核心参数与关键代码，并明确询问“确认无误后是否提交运行？”，只有在用户明确同意后才能执行。
-
----
-
-### 步骤 5：提交运行
-
-用户确认无误后，由智能体按以下方式提交运行。
+按实际起点检查依赖。以下命令适用于完整分析，已有计数时只需 Snakemake、R 和相应 R 包。
 
 ```bash
-cd "$WORK"
-potato-bio-run rnaseq snakemake -n --cores 1
+potato-bio-run rnaseq which fastp hisat2 hisat2-build samtools stringtie snakemake python3 Rscript
+potato-bio-run rnaseq Rscript -e 'stopifnot(requireNamespace("DESeq2"),requireNamespace("ggplot2"))'
+potato-bio-run rnaseq snakemake --cores 1 -np
 ```
 
-干跑通过后，用 `slurm-for-long-running-tasks` 提交下列批处理脚本。将 `--workdir` 设为任务目录，`--cpus` 与配置线程数一致。
+核对计划中的样本、输入、方向和规则。原始数据全流程应包含各样本的 `stringtie_quant`、一次 `prep_count_matrix` 和一次联合拟合。已完成步骤可以由 Snakemake 跳过。修复干跑错误后，通过 `slurm-for-long-running-tasks` 将长任务提交到工作目录。按数据量和资源选择线程和内存，配置中的 `threads` 限制单个规则的线程数。批处理脚本可用以下命令。
 
 ```bash
-#!/usr/bin/env bash
 set -euo pipefail
 exec potato-bio-run rnaseq snakemake --cores "$SLURM_CPUS_PER_TASK" --rerun-incomplete --printshellcmds >pipeline.log 2>&1
 ```
 
-**Snakemake 兼容注意**：当前系统 Snakemake 不支持旧版常见参数 `--reason`，正式运行脚本中不要使用该参数，否则任务会打印 usage 后立即退出。需要详细日志时可使用 `--printshellcmds --show-failed-logs`；日志通常仍会输出 rule 的 reason 信息。
+- 监测主日志和 `logs/` 下的步骤日志。队列离队后核实最终状态、文件和数据。需要重跑时复用同一配置和目录。只有确认同目录无活跃流程时才处理残留锁。
+- 核对样本、基因 ID、行数、单位、比较方向与阈值。计数矩阵在 `02-stringtie/`。差异结果见 `03-deseq2/summary.tsv`、`contrasts.tsv` 和对应差异表。重复一致性以实际数值表和同一变换下的图为据。
+- 按用户要求增加下游汇总、改列或导出文件。保留全部应交基因，统计量不可用时用 `NA`。核对最终回复中的数量、路径和名单与交付文件一致。在任务目录记录样本处理、分析设计、参数、版本、命令、日志和任何方法变更。
 
-**修复 FASTQ 后重跑原则**：若原始 FASTQ 曾损坏并已补下载/替换，正式重跑前应删除所有受影响的旧 fastp 输出；如果不容易精确定位受影响样本，用户要求“重新运行整套分析”时可删除整个 `01-fastp/` 及 `logs/fastp/` 后重建空目录，避免 Snakemake 复用由损坏 FASTQ 产生的 clean FASTQ。若存在旧坏文件备份（如 `fastq_ena/*/*.fastq.gz.bad.*`），用户明确要求删除时可先写入删除清单到 `logs/cleanup_before_rerun_TIMESTAMP/`，再删除备份文件并核查残留为 0。删除后必须重新检查 manifest 行数、`sample_id` 唯一性、R1/R2 路径缺失数，以及 `snakemake -n`。
+## 按需查阅
 
-**Snakemake lock 处理**：Slurm 提交后若任务很快离队，需检查 `logs/slurm-*.out/.err` 和 `pipeline.latest.log`。若出现 `LockException: Directory cannot be locked`，不要直接反复提交；先用 Slurm 队列和 `pgrep -af 'snakemake|Snakefile|<job-name>'` 确认没有活跃 Snakemake/同目录 Slurm job，再在工作目录执行 `snakemake --unlock`（使用同一 rnaseq 环境），随后重新 dry-run，通过后再提交。历史 Slurm accounting disabled 时，任务离队后只能靠 stdout/stderr 与结果文件判断。
+使用 `skill_view(name="transcriptome_analysis", file_path="references/05-deseq2.md")` 这样的调用读取相关文档。
 
-**断点续传**：中断后重新运行 `snakemake -j {threads}`，自动跳过已完成步骤。
-
-**提交后反馈**：智能体应向用户返回完整提交命令、日志位置（`pipeline.log`）以及查看方式。
-
----
-
-## 2. 参数参考文档
-
-生成代码时必须参考以下文档：
-
-| 文档 | 内容 | 路径 |
-|------|------|------|
-| 01-fastp.md | fastp 参数说明、命令模板 | `scripts/references/01-fastp.md` |
-| 02-hisat2.md | hisat2 + samtools 参数 | `scripts/references/02-hisat2.md` |
-| 03-stringtie.md | stringtie 参数 | `scripts/references/03-stringtie.md` |
-| 04-prepDE.md | prepDE.py3 参数 | `scripts/references/04-prepDE.md` |
-| 05-deseq2.md | DESeq2 参数、R 代码 | `scripts/references/05-deseq2.md` |
-
----
-
-## 3. 流程输出
-
-```
-任务目录/
-├── 00-fastp/                    # 质控结果
-│   ├── *_R{1,2}.fq.gz          # 质控后数据
-│   ├── *.html/*.json           # fastp 报告
-├── 01-hisat2/                   # 比对结果
-│   └── *_hisat.sort.bam        # 排序 BAM + 索引
-├── 02-stringtie/                # 定量结果
-│   ├── *_stringtie/            # 每个样本的 GTF 和丰度
-│   ├── gene_count_matrix.csv   # 基因 count 矩阵
-│   └── transcript_count_matrix.csv
-└── 03-deseq2/                   # 差异分析
-    ├── deseq2_result.xls       # 差异分析结果
-    ├── MA_plot.pdf
-    ├── volcano_plot.pdf
-    └── pca_plot.pdf
-```
-
----
-
-## 4. 内置脚本与模板
-
-| 文件 | 说明 |
-|------|------|
-| `scripts/Snakefile` | Snakemake 流程模板 |
-| `scripts/config.yaml` | 配置文件模板 |
-| `scripts/run_deseq2.R` | DESeq2 脚本模板 |
-| `scripts/prepDE.py3` | count 矩阵生成脚本 |
-
----
-
-## 5. 智能体执行规范
-
-### 必须
-- ✅ 先收集参数再生成文件
-- ✅ 检查软件依赖
-- ✅ **优先基于 `scripts/Snakefile` 模板，并参考 `references/` 文档生成 Snakefile**
-- ✅ 展示核心参数、关键代码和执行计划并等待用户确认
-- ✅ 展示拟执行的完整命令
-- ✅ `snakemake -j {threads}` 中的线程数必须与 `config.yaml` 一致
-- ✅ 若 `snakemake -n` 报错，必须先修复流程文件后再提交运行
-- ✅ 用户确认后，通过 Slurm 提交长任务
-- ✅ 提交后告知日志位置和查看方法
-- ✅ 在 readme.md 记录参数、步骤、提交命令和运行日志位置
-
-### 禁止
-- ❌ 未确认参数就生成文件
-- ❌ 跳过依赖检查
-- ❌ 未经用户确认直接运行 snakemake
-- ❌ 在生成的任务文件中使用绝对路径硬编码技能目录
+| 问题 | 文件 |
+|---|---|
+| 技术重复、混合文库、FASTQ 完整性和超时 | `references/01-fastp.md` |
+| 索引、比对、链特异性 | `references/02-hisat2.md` |
+| 参考注释与定量输出 | `references/03-stringtie.md` |
+| 样本清单、读长和原始计数 | `references/04-prepDE.md` |
+| 比较设计、模型限制、过滤、图表和交集 | `references/05-deseq2.md` |

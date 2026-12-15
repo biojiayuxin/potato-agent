@@ -1,46 +1,32 @@
-# ============================================================
-# RNA-seq 分析配置文件
-# 智能体根据实际参数生成
-# ============================================================
-
-# 原始测序数据目录（包含 *_R1.fq.gz 和 *_R2.fq.gz）
+# 一行一个分析样本。相对样本表路径以任务目录为基准。
+# 表头 sample、group，可另列 R1、R2、layout 或 bam 和协变量。
+# 未提供读段路径时按 input_dir/{sample}_R1.fq.gz 和 _R2.fq.gz 查找。
+sample_sheet: "groups.txt"
 input_dir: ""
-
-# 参考基因组 FASTA 文件（用于构建索引）
 genome_fasta: ""
-
-# HISAT2 索引前缀（不含 .ht2 后缀）
-# 若索引已存在，可直接指向现有索引前缀
 hisat2_index_prefix: "01-hisat2/index/genome"
-
-# 基因注释文件路径（GFF/GFF3 格式）
 gff_file: ""
+count_matrix: ""       # 已有原始基因计数 CSV/TSV 时跳过上游
+quantify_only: false   # 只生成计数矩阵时无需分组或比较
 
-# 线程数
 threads: 8
-
-# fastp 额外参数与卡死/假死超时保护
-# 正常样本不受影响；若 fastp 超过 fastp_timeout 仍不退出，timeout 会终止该 rule，Snakemake 可断点重跑。
-fastp_extra: ""
+read_length: 150       # prepDE 所用的单条 read 平均长度，按本批数据调整
 fastp_timeout: "3h"
 fastp_kill_after: "5m"
+fastp_extra: ""
+hisat2_extra: ""
+stringtie_extra: ""
 
-# read 长度（用于 prepDE.py3）
-read_length: 150
-
-# 样本列表
-samples: []
-
-# 分组信息
+# 选择下列一种比较方式，名称和方向由研究问题决定
+# 1. 指定共同对照。treatments 留空时比较所有其余组与该对照。
 groups:
   control: ""
-  treatment: ""
-
-# ============================================================
-# 分组文件 groups.txt 格式（需单独创建）：
-# sample_name	group
-# sample1	CK
-# sample2	CK
-# sample3	Treat
-# sample4	Treat
-# ============================================================
+  treatments: []
+# 2. 指定多组独立方向。每对依次为分子和分母，groups 保持空值。
+# contrasts: [["late", "early"], ["early", "baseline"]]
+contrasts: []
+covariates: []         # 样本表中的分类协变量，如 [plant] 或 [batch]
+min_total_count: 10    # 基于全部纳入样本的总计数
+alpha: 0.05            # DESeq2 独立过滤及 padj 严格上界
+min_abs_log2fc: 1      # 包含边界。设为 0 表示仅按显著性和正负号筛选
+shared: false          # 需要所列比较的同向交集时启用，至少两项比较
