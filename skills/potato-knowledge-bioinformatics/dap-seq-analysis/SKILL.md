@@ -10,6 +10,12 @@ metadata:
 
 # DAP-Seq Analysis Skill
 
+常规双端 DAP-Seq 分析直接在任务目录使用本技能提供的 `Snakefile`、配置模板和辅助脚本。根据实验设计填写样本、重复与对照关系，配置输入输出路径和参考文件。按实际参考范围确定 `macs2.genome_size` 并记录依据，按数据量和可用资源设置线程、内存和运行时间。
+
+**默认执行 BWA → samtools → MACS2 → ChIPseeker → HOMER，沿用内置流程的分析方法和参数。** 用户要求自主完成或选择合适设置时，仍保留模板和脚本中的参数以及未显式设置的工具默认值。不要凭经验增删过滤条件、覆盖软件默认值或替换内置脚本。
+
+用户明确指定其他方法或参数，或核实软件版本、数据类型或分析目标与模板不兼容时，只在任务副本中调整相关步骤。在任务 `README.md` 中记录原因、受影响的步骤、变更前后的设置和验证依据。路径、环境配置或交付格式出错时，先修复对应问题，保留原有分析逻辑。
+
 ## 1. 触发条件
 
 当用户要求做 DAP-Seq、DAP-seq、DNA affinity purification sequencing、TF binding peak calling、DAP-Seq motif 分析，或要求把 DAP-Seq 数据从 FASTQ 分析到 peak 注释 / motif 富集时，使用本技能。
@@ -154,7 +160,7 @@ DAP-Seq.<job_id>/
 
 ### 5.2 模板来源
 
-本技能包含可复制模板：
+用 `skill_view(name="dap-seq-analysis")` 返回的 `skill_dir` 定位模板和脚本。需要查看源文件时按相对路径读取，例如 `skill_view(name="dap-seq-analysis", file_path="templates/Snakefile")`。将以下文件复制到任务目录，保留技能安装目录中的原件。
 
 - `templates/Snakefile`
 - `templates/config.yaml`
@@ -174,7 +180,7 @@ DAP-Seq.<job_id>/
 
 1. 创建任务目录。
 2. 复制 `templates/Snakefile` 到任务目录 `Snakefile`。
-3. 复制 `templates/config.yaml` 到 `config/config.yaml` 并替换参数。
+3. 复制 `templates/config.yaml` 到 `config/config.yaml`，按第 7 节填写任务配置。
 4. 根据用户样品生成 `config/samples.tsv`。
 5. 复制 `scripts/` 下所有脚本到任务目录 `scripts/`。
 6. 写入任务 `README.md`，记录参数、运行命令、Slurm 提交方式和日志位置。
@@ -200,7 +206,7 @@ DAP-Seq.<job_id>/
 FASTQ
   -> bwa index / bwa mem
   -> samtools sort
-  -> samtools rmdup 或后续 markdup 替代
+  -> samtools rmdup
   -> samtools view -F 4
   -> macs2 callpeak -f BAMPE --call-summits -B
   -> ChIPseeker annotatePeak(tssRegion=c(-5000, 0))
@@ -210,7 +216,7 @@ FASTQ
 
 ---
 
-## 7. 参数配置参考
+## 7. 任务配置与默认分析参数
 
 `config/config.yaml` 使用以下字段：
 
@@ -248,9 +254,10 @@ dedup_method: "rmdup"
 - `genome_fasta`：BWA 比对使用的参考基因组。
 - `homer.genome_for_homer`：HOMER motif 使用的 softmask 基因组；用户必须提供。
 - `gff_file`：ChIPseeker 注释使用的 GFF3/GTF。
-- `macs2.genome_size`：马铃薯示例中可用 `8e+8`，其它物种需按基因组大小调整。
+- `macs2.genome_size` 的马铃薯全基因组示例值为 `8e+8`。使用单条染色体或其他参考时，按实际分析范围确定有效基因组大小。
+- 每个文库先独立去重，再用 `samtools view -F 4` 过滤未比对读段。合并同一 target 的重复进行峰检测时，保持 `macs2.extra: ""`，沿用 MACS2 默认的重复片段处理方式。不要因为上游已去重就自行添加 `--keep-dup all`。
 - `chipseeker.tss_upstream: 5000` 与 `tss_downstream: 0` 对应 promoter 上游 5 kb。
-- `dedup_method: rmdup` 兼容原始示例，但 `samtools rmdup` 已较旧；若不可用，应改为 `fixmate/markdup -r` 并记录。实测 conda-forge 的 samtools 1.23.1 中 `rmdup` 仍可用（deprecated 但功能正常），但仍建议先验证。
+- 默认保留 `dedup_method: rmdup`。先核实当前环境能否运行 `samtools rmdup`。仅有弃用提示时不更换方法，确认不可用时按第 11 节处理。
 - **⚠️ 注意 `outdir` 与 `bwa_index_prefix` 的耦合**：当修改 `outdir` 时，必须同步更新 `bwa_index_prefix` 中的路径前缀（如 `results/` → `res.202605091230/`），否则 BWA 索引会写入错误目录。
 
 ---
@@ -269,6 +276,8 @@ bash -n scripts/run_chipseeker_summary.sh
 bash -n scripts/run_all.sh
 bash scripts/run_all.sh --dry-run
 ```
+
+对照内置模板核对任务配置、脚本和 dry-run 打印的命令，重点检查去重方式、BAM 过滤条件、`macs2.extra` 和有效基因组大小。提交前纠正无依据的改动。
 
 **如果 dry-run 报错，必须先修复，不得提交 Slurm。**
 
@@ -367,7 +376,7 @@ bash "$SLURM_SKILL_DIR/scripts/job-status.sh" <JOBID>
 
 ### `samtools rmdup` 不可用
 
-`rmdup` 是原始示例逻辑，但在新版本 samtools 中可能不可用。应改为 `fixmate`/`markdup -r` 流程，并更新 `01_map_sample.sh` 与 README，不能忽略去重复步骤。
+确认 `rmdup` 不可用时，在任务副本的 `scripts/01_map_sample.sh` 中实现 `fixmate`/`markdup -r` 流程，同步更新任务配置和 `README.md`。内置脚本尚未实现 `markdup` 分支，仅修改 `dedup_method` 会报错。保留后续的 BAM 过滤和 MACS2 参数。
 
 ### 用户只要求写流程/技能
 
