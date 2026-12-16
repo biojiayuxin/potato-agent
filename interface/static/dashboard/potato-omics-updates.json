@@ -1,6 +1,14 @@
 {
   "updates": [
     {
+      "version": "2026-12-16-001",
+      "title": "Gene function predictions",
+      "date": "December 16, 2026",
+      "summary": "Updated potato gene function predictions and added side-by-side reliability grades when models disagree.",
+      "items": [],
+      "source_commits": ["a231179"]
+    },
+    {
       "version": "2026-10-09-001",
       "title": "Atlantic and Castle Russet genomes",
       "date": "October 9, 2026",
