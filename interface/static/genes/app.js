@@ -59,7 +59,11 @@
   const detailHeading = document.getElementById('gene-detail-heading');
   const detailSymbols = document.getElementById('gene-detail-symbols');
   const genomeBrowserLink = document.getElementById('gene-genome-browser-link');
-  const reliabilityGrade = document.getElementById('gene-reliability-grade');
+  const reliabilityGrades = document.getElementById('gene-reliability-grades');
+  const gradeModelNames = new Map([
+    ['gpt-6.2-sol', 'GPT-6.2-sol'],
+    ['gemini-4-neon', 'Gemini-4-Neon'],
+  ]);
   const predictedFunction = document.getElementById('gene-predicted-function');
   const reportedIdList = document.getElementById('gene-reported-id-list');
   const transcriptList = document.getElementById('gene-transcript-list');
@@ -473,11 +477,29 @@
     predictedFunction.textContent = String(
       description.predictedFunction || 'No predicted function is available for this gene.',
     );
-    const grade = String(description.reliabilityGrade || '').trim();
-    reliabilityGrade.hidden = !grade;
-    reliabilityGrade.textContent = grade ? `Reliability ${grade}` : '';
-    reliabilityGrade.title = grade ? 'Prediction reliability grade' : '';
-    reliabilityGrade.dataset.grade = grade;
+    const grades = Array.isArray(description.reliabilityGrades)
+      ? description.reliabilityGrades
+      : [{ grade: description.reliabilityGrade }];
+    const disagree = new Set(grades.map((entry) => entry.grade)).size > 1;
+    reliabilityGrades.replaceChildren();
+    for (const { grade, source } of disagree ? grades : grades.slice(0, 1)) {
+      if (!grade) continue;
+      const badge = document.createElement('span');
+      badge.className = 'gene-reliability-grade';
+      badge.dataset.grade = grade;
+      badge.textContent = `Reliability ${grade}`;
+      if (disagree) {
+        const model = gradeModelNames.get(source) || source;
+        badge.dataset.model = model;
+        badge.tabIndex = 0;
+        badge.setAttribute('role', 'img');
+        badge.setAttribute('aria-label', `${badge.textContent}, ${model}`);
+      } else {
+        badge.title = 'Prediction reliability grade';
+      }
+      reliabilityGrades.append(badge);
+    }
+    reliabilityGrades.hidden = !reliabilityGrades.childElementCount;
   }
 
   function renderTranscripts(transcripts) {

@@ -1,8 +1,11 @@
+import os
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from interface.app import app
+from interface.test_dashboard_browser import browser, site  # noqa: F401
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -160,6 +163,50 @@ def test_genes_page_and_deep_link_serve_the_gene_catalog_frontend() -> None:
         assert ".gene-expression-error-bar {" in styles.text
     finally:
         client.close()
+
+
+@pytest.mark.skipif(
+    os.getenv("POTATO_GENES_BROWSER_TESTS") != "1",
+    reason="Opt-in gene detail browser test with Playwright and Chromium",
+)
+def test_grade_badges_and_model_tooltips(site, browser) -> None:
+    page = browser.new_page()
+    gene_id = "DM8.2_chr01G00020"
+    url = f"{site}/genes/{gene_id}"
+    page.route(url, lambda route: route.fulfill(path=STATIC_ROOT / "genes/index.html"))
+    description = {
+        "reliabilityGrade": "F4 / F3",
+        "reliabilityGrades": [
+            {"source": "gpt-6.2-sol", "grade": "F4"},
+            {"source": "gemini-4-neon", "grade": "F3"},
+        ],
+    }
+    page.route(
+        f"{site}/api/v1/genes/{gene_id}",
+        lambda route: route.fulfill(json={"gene": {"geneId": gene_id}, "description": description}),
+    )
+    page.goto(url)
+    badges = page.locator(".gene-reliability-grade")
+    badges.first.wait_for()
+    assert badges.all_text_contents() == ["Reliability F4", "Reliability F3"]
+    tooltip = "el => getComputedStyle(el, '::after').content"
+    for i, model in enumerate(["GPT-6.2-sol", "Gemini-4-Neon"]):
+        badges.nth(i).hover()
+        assert badges.nth(i).evaluate(tooltip) == f'"{model}"'
+        assert badges.nth(1 - i).evaluate(tooltip) == "none"
+
+    first, second = description["reliabilityGrades"]
+    for grades in ([first, {**second, "grade": "F4"}], [first], None):
+        description.clear()
+        description["reliabilityGrade"] = "F4"
+        if grades is not None:
+            description["reliabilityGrades"] = grades
+        page.reload()
+        badges.first.wait_for()
+        assert badges.all_text_contents() == ["Reliability F4"]
+        assert badges.first.get_attribute("title") == "Prediction reliability grade"
+        assert badges.first.get_attribute("data-model") is None
+    page.close()
 
 
 def test_all_portal_navigation_surfaces_link_to_genes() -> None:

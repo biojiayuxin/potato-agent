@@ -302,6 +302,15 @@ URL，保留正文换行，并限制上游响应为 8 MiB、返回数据为 4 Mi
 
 ### Gene Catalog 数据发布
 
+- 新版构建器生成 schema 2。整合版 JSONL 使用 `grade_sources` 的顺序，将
+  `prediction.reliability_grade` 和 `prediction.grade_reason` 按模型名配对写入
+  `gene_reliability_grades`。同级的两条理由均保留，人工校对范围存入
+  `gene_descriptions.manual_review`。原版单评级文件仍可导入，未知来源存为 NULL。
+- 详情接口的 `description.reliabilityGrades` 提供各项 `source` 和 `grade`。证据接口另含
+  每项的 `gradeReason` 以及顶层 `manualReview`。兼容字段 `reliabilityGrade` 返回去重后的等级
+  （如 `F4 / F3`），顶层 `gradeReason` 在双评级时按来源分行。页面仅在等级不同时展示两个标签。
+- 先更新并重启支持 schema 1 和 2 的 Interface，再切换数据库。回滚时先将 `current` 指回旧版，
+  确认旧库可读后再按需回退 Interface。
 - builder 的个人开发默认路径不是生产配置；生产构建必须显式传入全部来源文件、catalog version、prediction
   release 和新的 staging output
 - 发布前必须关闭 builder connection，执行 SQLite `integrity_check`、schema/metadata 校验，并确认不存在

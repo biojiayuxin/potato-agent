@@ -543,6 +543,18 @@ button:disabled {
   line-height: 1.35;
 }
 
+.gene-description-block .gene-block-header {
+  flex-wrap: wrap;
+}
+
+.gene-reliability-grades {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .gene-reliability-grade {
   flex: 0 0 auto;
   min-height: 30px;
@@ -556,6 +568,26 @@ button:disabled {
   background: #f8fafc;
   font-weight: 850;
   white-space: nowrap;
+}
+
+.gene-reliability-grade[data-model] {
+  position: relative;
+  cursor: help;
+}
+
+.gene-reliability-grade[data-model]:is(:hover, :focus-visible)::after {
+  content: attr(data-model);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 2;
+  padding: 6px 9px;
+  border-radius: 5px;
+  color: #fff;
+  background: #172c45;
+  font-size: 13px;
+  font-weight: 650;
+  pointer-events: none;
 }
 
 .gene-reliability-grade[data-grade='F1'] {
@@ -1372,6 +1404,18 @@ a.gene-annotation-id {
   #gene-sequence-value {
     max-height: 320px;
     padding: 13px;
+  }
+}
+
+@media (max-width: 420px) {
+  /* Put the model beside the heading when the pair needs its own line. */
+  .gene-reliability-grades:has([data-model]) {
+    position: relative;
+    flex-basis: 100%;
+  }
+
+  .gene-reliability-grade[data-model] {
+    position: static;
   }
 }
 

@@ -17,7 +17,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from interface import app as interface_app_mod
 from interface import gene_catalog as gene_catalog_mod
-from interface.build_gene_catalog_db import create_schema
+from interface.build_gene_catalog_db import SCHEMA_VERSION, create_schema
 
 
 def _sequence_row(
@@ -52,7 +52,7 @@ def _sequence_row(
     )
 
 
-def _write_catalog_db(path: Path, *, schema_version: int = 1) -> Path:
+def _write_catalog_db(path: Path, *, schema_version: int = SCHEMA_VERSION) -> Path:
     with sqlite3.connect(path) as conn:
         create_schema(conn)
         conn.execute(
@@ -122,13 +122,12 @@ def _write_catalog_db(path: Path, *, schema_version: int = 1) -> Path:
             ],
         )
         conn.execute(
-            "INSERT INTO gene_descriptions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO gene_descriptions VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 1,
                 11,
                 "A predicted ATPase.",
-                "F3",
-                "Supported by homolog evidence.",
+                None,
                 json.dumps(
                     {
                         "homologs": [{"species": "Arabidopsis"}],
@@ -147,6 +146,10 @@ def _write_catalog_db(path: Path, *, schema_version: int = 1) -> Path:
                 "primary",
                 "function_predictions",
             ),
+        )
+        conn.execute(
+            "INSERT INTO gene_reliability_grades VALUES (?, ?, ?, ?, ?)",
+            (1, 0, "gpt-5.6-sol", "F3", "Supported by homolog evidence."),
         )
         conn.execute(
             "INSERT INTO papers VALUES (?, ?, ?, ?)",
@@ -392,6 +395,7 @@ def test_gene_detail_returns_summaries_without_raw_payloads(monkeypatch, tmp_pat
             "transcriptId": "DM8C01T00010.1",
             "predictedFunction": "A predicted ATPase.",
             "reliabilityGrade": "F3",
+            "reliabilityGrades": [{"source": "gpt-5.6-sol", "grade": "F3"}],
         }
         assert payload["papers"] == [
             {
@@ -418,6 +422,56 @@ def test_gene_detail_returns_summaries_without_raw_payloads(monkeypatch, tmp_pat
         assert all("sequence" not in row for row in payload["sequenceAvailability"])
     finally:
         client.close()
+
+
+@pytest.mark.parametrize(("second", "summary"), [("F4", "F3 / F4"), ("F3", "F3")])
+def test_dual_grades_preserve_both_reasons_only_in_evidence(
+    monkeypatch, tmp_path, second, summary
+) -> None:
+    path = _write_catalog_db(tmp_path / "catalog.sqlite")
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE gene_reliability_grades SET source = 'gpt-6.2-sol'")
+        conn.execute(
+            "INSERT INTO gene_reliability_grades VALUES (?, ?, ?, ?, ?)",
+            (1, 1, "gemini-4-neon", second, "Other evidence."),
+        )
+    client = _client_for_catalog(monkeypatch, path)
+    try:
+        url = "/api/v1/genes/DM8C01G00010"
+        detail = client.get(url).json()["description"]
+        evidence = client.get(f"{url}/description/evidence").json()
+        assert detail["reliabilityGrade"] == evidence["reliabilityGrade"] == summary
+        assert detail["reliabilityGrades"] == [
+            {"source": "gpt-6.2-sol", "grade": "F3"},
+            {"source": "gemini-4-neon", "grade": second},
+        ]
+        assert evidence["reliabilityGrades"] == [
+            {**detail["reliabilityGrades"][0], "gradeReason": "Supported by homolog evidence."},
+            {**detail["reliabilityGrades"][1], "gradeReason": "Other evidence."},
+        ]
+        assert evidence["gradeReason"] == (
+            "gpt-6.2-sol (F3): Supported by homolog evidence.\n"
+            f"gemini-4-neon ({second}): Other evidence."
+        )
+    finally:
+        client.close()
+
+
+def test_catalog_rollback_to_v1_uses_original_grade_fields(monkeypatch, tmp_path) -> None:
+    path = _write_catalog_db(tmp_path / "v1.sqlite", schema_version=1)
+    with sqlite3.connect(path) as conn:
+        conn.executescript("""
+            DROP TABLE gene_reliability_grades;
+            ALTER TABLE gene_descriptions DROP COLUMN manual_review;
+            ALTER TABLE gene_descriptions ADD COLUMN reliability_grade TEXT;
+            ALTER TABLE gene_descriptions ADD COLUMN grade_reason TEXT;
+            UPDATE gene_descriptions SET reliability_grade='U', grade_reason='Unknown.';
+        """)
+    monkeypatch.setenv("GENE_CATALOG_DB_PATH", str(path))
+    detail = gene_catalog_mod.load_gene_detail("DM8C01G00010")["description"]
+    assert detail["reliabilityGrade"] == "U"
+    assert "reliabilityGrades" not in detail
+    assert gene_catalog_mod.load_description_evidence("DM8C01G00010")["gradeReason"] == "Unknown."
 
 
 def test_gene_evidence_and_promoter_sequence_are_loaded_on_demand(
@@ -477,7 +531,7 @@ def test_gene_catalog_errors_are_generic(monkeypatch, tmp_path) -> None:
         client.close()
 
     incompatible_path = _write_catalog_db(
-        tmp_path / "incompatible.sqlite", schema_version=2
+        tmp_path / "incompatible.sqlite", schema_version=SCHEMA_VERSION + 1
     )
     client = _client_for_catalog(monkeypatch, incompatible_path)
     try:

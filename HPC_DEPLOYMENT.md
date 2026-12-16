@@ -1696,6 +1696,10 @@ python3.12 /srv/potato_agent/interface/build_gene_catalog_db.py \
   --output-db "$GENE_BUILD_DB"
 ```
 
+整合版预测只传入最终 JSONL 和配套 README，三份 run report 仍用于校验原始预测的转录本覆盖范围。
+新版构建器生成 schema 2。先发布兼容 schema 1 和 2 的 Interface 并验证旧库可用，再切换到新库。
+若需回滚，先切回旧库再回退 Interface。
+
 builder 会先写同目录临时文件并在成功后替换输出，但发布前仍须在所有连接关闭后执行完整性、schema 和 metadata
 检查，并确认没有 SQLite sidecar：
 
@@ -1711,7 +1715,7 @@ required = {
     "catalog_metadata", "catalog_sources", "genes", "gene_identifiers",
     "transcripts", "gene_descriptions", "papers", "paper_local_ids",
     "gene_paper_refs", "gene_annotations", "protein_similarity_hits",
-    "transcript_sequences",
+    "transcript_sequences", "gene_reliability_grades",
 }
 with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
     if conn.execute("pragma integrity_check").fetchone()[0] != "ok":
@@ -1725,7 +1729,7 @@ with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
         "select schema_version,catalog_version,counts_json "
         "from catalog_metadata where singleton=1"
     ).fetchone()
-    if row is None or row[0] != 1 or not json.loads(row[2]):
+    if row is None or row[0] != 2 or not json.loads(row[2]):
         raise SystemExit("gene catalog metadata is invalid")
     print(f"schema={row[0]} catalog={row[1]} counts={row[2]}")
 PY

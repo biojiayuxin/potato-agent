@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 
 
 DEFAULT_DB_PATH = Path("/srv/gene_catalog/current/gene_catalog.sqlite")
-EXPECTED_SCHEMA_VERSION = 1
+SUPPORTED_SCHEMA_VERSIONS = (1, 2)
 DEFAULT_SEARCH_LIMIT = 20
 MAX_SEARCH_LIMIT = 100
 MAX_SEARCH_OFFSET = 10_000
@@ -103,8 +103,10 @@ def connect_db() -> sqlite3.Connection:
         metadata = conn.execute(
             "SELECT schema_version, counts_json FROM catalog_metadata WHERE singleton = 1"
         ).fetchone()
-        if metadata is None or int(metadata["schema_version"]) != EXPECTED_SCHEMA_VERSION:
+        if metadata is None or metadata["schema_version"] not in SUPPORTED_SCHEMA_VERSIONS:
             raise ValueError("unsupported gene catalog schema version")
+        if metadata["schema_version"] == 2 and "gene_reliability_grades" not in tables:
+            raise ValueError("gene catalog grade table is missing")
         counts = json.loads(str(metadata["counts_json"] or "{}"))
         if not isinstance(counts, dict):
             raise ValueError("invalid gene catalog counts metadata")
@@ -594,15 +596,7 @@ def _load_transcripts(
 def _description_row(conn: sqlite3.Connection, gene_pk: int) -> sqlite3.Row | None:
     return conn.execute(
         """
-        SELECT
-          gd.transcript_pk,
-          t.transcript_id,
-          gd.predicted_function,
-          gd.reliability_grade,
-          gd.grade_reason,
-          gd.evidence_json,
-          gd.source_run,
-          gd.source_key
+        SELECT gd.*, t.transcript_id
         FROM gene_descriptions gd
         LEFT JOIN transcripts t ON t.transcript_pk = gd.transcript_pk
         WHERE gd.gene_pk = ?
@@ -620,13 +614,57 @@ def _description_row(conn: sqlite3.Connection, gene_pk: int) -> sqlite3.Row | No
     ).fetchone()
 
 
-def _description_summary(row: sqlite3.Row | None) -> dict[str, Any] | None:
+def _grade_payload(
+    conn: sqlite3.Connection, row: sqlite3.Row, *, include_reasons: bool
+) -> dict[str, Any]:
+    # Version 1 keeps a single grade directly on the description.
+    if "reliability_grade" in row.keys():
+        result = {"reliabilityGrade": row["reliability_grade"]}
+        if include_reasons:
+            result["gradeReason"] = row["grade_reason"]
+        return result
+
+    grades = conn.execute(
+        """
+        SELECT source, reliability_grade, grade_reason
+        FROM gene_reliability_grades WHERE gene_pk = ? ORDER BY display_order
+        """,
+        (row["gene_pk"],),
+    ).fetchall()
+    if not grades:
+        raise ValueError("missing gene reliability grade")
+    entries = []
+    for grade in grades:
+        entry = {"source": grade["source"], "grade": grade["reliability_grade"]}
+        if include_reasons:
+            entry["gradeReason"] = grade["grade_reason"]
+        entries.append(entry)
+    # Older clients require string fields. Keep both judgments when they differ.
+    result = {
+        "reliabilityGrade": " / ".join(dict.fromkeys(g["grade"] for g in entries)),
+        "reliabilityGrades": entries,
+    }
+    if include_reasons:
+        result["manualReview"] = row["manual_review"]
+        result["gradeReason"] = (
+            entries[0]["gradeReason"]
+            if len(entries) == 1
+            else "\n".join(
+                f"{g['source']} ({g['grade']}): {g['gradeReason']}" for g in entries
+            )
+        )
+    return result
+
+
+def _description_summary(
+    conn: sqlite3.Connection, row: sqlite3.Row | None
+) -> dict[str, Any] | None:
     if row is None:
         return None
     return {
         "transcriptId": str(row["transcript_id"] or ""),
         "predictedFunction": str(row["predicted_function"] or ""),
-        "reliabilityGrade": str(row["reliability_grade"] or ""),
+        **_grade_payload(conn, row, include_reasons=False),
     }
 
 
@@ -785,7 +823,7 @@ def load_gene_detail(gene_id: str) -> dict[str, Any]:
                     ),
                 },
                 "transcripts": transcripts,
-                "description": _description_summary(description),
+                "description": _description_summary(conn, description),
                 "papers": _load_papers(conn, gene_pk),
                 "annotations": _load_annotations(conn, gene_pk),
                 "proteinSimilarityHits": _load_similarity_hits(conn, gene_pk),
@@ -816,8 +854,7 @@ def load_description_evidence(gene_id: str) -> dict[str, Any]:
                 "geneId": str(gene["gene_id"]),
                 "transcriptId": str(description["transcript_id"] or ""),
                 "predictedFunction": str(description["predicted_function"] or ""),
-                "reliabilityGrade": str(description["reliability_grade"] or ""),
-                "gradeReason": str(description["grade_reason"] or ""),
+                **_grade_payload(conn, description, include_reasons=True),
                 "sourceRun": str(description["source_run"] or ""),
                 "sourceKey": str(description["source_key"] or ""),
                 "evidence": evidence,

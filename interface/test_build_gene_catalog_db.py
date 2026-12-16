@@ -284,6 +284,59 @@ def test_build_database_imports_normalized_catalog_and_atg_promoters(tmp_path) -
         assert [row[0] for row in source_run] == ["primary"]
 
 
+@pytest.mark.parametrize("second_grade", ["F3", "U"])
+def test_integrated_predictions_match_grade_reasons_by_source(tmp_path, second_grade) -> None:
+    config = _build_fixture(tmp_path)
+    first, second = map(json.loads, config.predictions.read_text().splitlines())
+    first.update(grade_sources=["manual"], manual_review="人工校对（仅分级）")
+    second.update(grade_sources=["gpt-6.2-sol", "gemini-4-neon"], manual_review=None)
+    second["prediction"].update(
+        reliability_grade={"gpt-6.2-sol": "F3", "gemini-4-neon": second_grade},
+        grade_reason={"gemini-4-neon": "Second reason.", "gpt-6.2-sol": "First reason."},
+    )
+    _write_text(config.predictions, json.dumps(first) + "\n" + json.dumps(second))
+
+    result = build_database(config)
+    assert result["counts"]["gene_reliability_grades"] == 3
+    assert result["prediction_stats"]["grade_counts"] == {
+        "single": 1,
+        "agreement": int(second_grade == "F3"),
+        "disagreement": int(second_grade != "F3"),
+    }
+    with sqlite3.connect(config.output_db) as conn:
+        assert conn.execute("""
+            SELECT source, reliability_grade, grade_reason, manual_review
+            FROM gene_reliability_grades JOIN gene_descriptions USING(gene_pk)
+            ORDER BY gene_pk, display_order
+        """).fetchall() == [
+            ("manual", "F3", "Fixture evidence.", "人工校对（仅分级）"),
+            ("gpt-6.2-sol", "F3", "First reason.", None),
+            ("gemini-4-neon", second_grade, "Second reason.", None),
+        ]
+
+
+@pytest.mark.parametrize(
+    ("sources", "grades", "reasons"),
+    [
+        (["a", "b"], {"a": "F1", "b": "F2"}, {"a": "ok", "c": "other"}),
+        (["a", "a"], {"a": "F2"}, {"a": "ok"}),
+        (["a", "b"], {"a": "F1", "b": "F2"}, "one reason"),
+        (["a", "b"], "F3", "one reason"),
+        (["a"], {"a": "F5"}, {"a": "ok"}),
+        (["a"], {"a": "F2"}, {"a": " "}),
+    ],
+)
+def test_invalid_grades_abort_build(tmp_path, sources, grades, reasons) -> None:
+    config = _build_fixture(tmp_path)
+    first, second = map(json.loads, config.predictions.read_text().splitlines())
+    first["grade_sources"] = sources
+    first["prediction"].update(reliability_grade=grades, grade_reason=reasons)
+    _write_text(config.predictions, json.dumps(first) + "\n" + json.dumps(second))
+    with pytest.raises(ValueError, match="grade"):
+        build_database(config)
+    assert not config.output_db.exists()
+
+
 def test_failed_build_preserves_existing_database(tmp_path) -> None:
     config = _build_fixture(tmp_path)
     config.output_db.parent.mkdir(parents=True, exist_ok=True)

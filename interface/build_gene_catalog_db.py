@@ -47,7 +47,7 @@ DEFAULT_OUTPUT_DB = (
     Path.home() / "tmp" / "potato-gene-catalog" / "gene_catalog.sqlite"
 )
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DATASET_ID = "DMv8.2"
 ASSEMBLY = "DMv8.2"
 EXPECTED_GENE_COUNT = 37_658
@@ -680,14 +680,23 @@ def create_schema(conn: sqlite3.Connection) -> None:
           gene_pk integer primary key references genes(gene_pk) on delete cascade,
           transcript_pk integer not null unique references transcripts(transcript_pk),
           predicted_function text not null,
-          reliability_grade text not null
-            check(reliability_grade in ('F1','F2','F3','F4','U')),
-          grade_reason text not null,
+          manual_review text,
           evidence_json text not null check(json_valid(evidence_json)),
           source_run text not null
             check(source_run in ('primary','retry_185','retry_1')),
           source_key text not null references catalog_sources(source_key)
         ) strict;
+
+        create table gene_reliability_grades(
+          gene_pk integer not null references gene_descriptions(gene_pk) on delete cascade,
+          display_order integer not null check(display_order>=0),
+          source text,
+          reliability_grade text not null
+            check(reliability_grade in ('F1','F2','F3','F4','U')),
+          grade_reason text not null check(length(grade_reason)>0),
+          primary key(gene_pk,display_order),
+          unique(gene_pk,source)
+        ) strict, without rowid;
 
         create table papers(
           paper_pk integer primary key,
@@ -1359,6 +1368,48 @@ def _load_predicted_gene_sets(
     return sets, counts
 
 
+def _prediction_grades(
+    record: dict[str, Any],
+) -> list[tuple[str | None, str, str]]:
+    """Pair grades with reasons by source key, preserving the release's source order."""
+    prediction = record["prediction"]
+    grades = prediction.get("reliability_grade")
+    reasons = prediction.get("grade_reason")
+    sources = record.get("grade_sources")
+    transcript_id = record["potato_gene_id"]
+    if "grade_sources" not in record and isinstance(grades, str):
+        # Original single-grade releases did not identify an evaluator.
+        sources = [None]
+    elif (
+        not isinstance(sources, list)
+        or not sources
+        or any(not isinstance(s, str) or not s.strip() or s != s.strip() for s in sources)
+        or len(set(sources)) != len(sources)
+    ):
+        raise ValueError(f"invalid grade sources for {transcript_id}")
+
+    if isinstance(grades, dict) and isinstance(reasons, dict):
+        if set(grades) != set(sources) or set(reasons) != set(sources):
+            raise ValueError(f"mismatched grade sources for {transcript_id}")
+        entries = [(s, grades[s], reasons[s]) for s in sources]
+    elif len(sources) == 1 and isinstance(grades, str) and isinstance(reasons, str):
+        entries = [(sources[0], grades, reasons)]
+    else:
+        raise ValueError(f"invalid grade and reason format for {transcript_id}")
+
+    review = record.get("manual_review")
+    if review is not None and (
+        not isinstance(review, str) or not review.strip() or sources != ["manual"]
+    ):
+        raise ValueError(f"invalid manual review for {transcript_id}")
+    for _, grade, reason in entries:
+        if grade not in ("F1", "F2", "F3", "F4", "U"):
+            raise ValueError(f"invalid reliability grade for {transcript_id}")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError(f"invalid grade reason for {transcript_id}")
+    return entries
+
+
 def import_predictions(
     conn: sqlite3.Connection,
     path: Path,
@@ -1376,7 +1427,7 @@ def import_predictions(
     source_run_counts = {"primary": 0, "retry_185": 0, "retry_1": 0}
     expression_statistic: str | None = None
     expression_evidence_rows = 0
-    description_rows: list[tuple[Any, ...]] = []
+    grade_counts = {"single": 0, "agreement": 0, "disagreement": 0}
     with path.open("r", encoding="utf-8") as handle:
         for line_number, line in enumerate(handle, start=1):
             try:
@@ -1399,11 +1450,16 @@ def import_predictions(
                 raise ValueError(f"prediction evidence ID mismatch for {transcript_id}")
             if prediction.get("potato_gene_id") != transcript_id:
                 raise ValueError(f"prediction result ID mismatch for {transcript_id}")
-            predicted_function = str(prediction.get("predicted_function") or "").strip()
-            reliability_grade = str(prediction.get("reliability_grade") or "").strip()
-            grade_reason = str(prediction.get("grade_reason") or "").strip()
-            if not predicted_function or not grade_reason:
+            predicted_function = prediction.get("predicted_function")
+            if not isinstance(predicted_function, str) or not predicted_function.strip():
                 raise ValueError(f"empty prediction description for {transcript_id}")
+            grades = _prediction_grades(record)
+            if len(grades) == 1:
+                grade_counts["single"] += 1
+            elif len({grade for _, grade, _ in grades}) == 1:
+                grade_counts["agreement"] += 1
+            else:
+                grade_counts["disagreement"] += 1
 
             if transcript_id in predicted_sets["retry_1"]:
                 source_run = "retry_1"
@@ -1424,16 +1480,32 @@ def import_predictions(
                 raise ValueError("prediction records use inconsistent expression statistics")
 
             gene_pk = gene_pk_by_id[gene_id]
-            description_rows.append(
+            conn.execute(
+                """
+                insert into gene_descriptions(
+                  gene_pk,transcript_pk,predicted_function,manual_review,
+                  evidence_json,source_run,source_key
+                ) values (?,?,?,?,?,?,?)
+                """,
                 (
                     gene_pk,
                     transcript_pk_by_id[transcript_id],
-                    predicted_function,
-                    reliability_grade,
-                    grade_reason,
+                    predicted_function.strip(),
+                    record.get("manual_review"),
                     _compact_json(evidence),
                     source_run,
                     "function_predictions",
+                ),
+            )
+            conn.executemany(
+                """
+                insert into gene_reliability_grades(
+                  gene_pk,display_order,source,reliability_grade,grade_reason
+                ) values (?,?,?,?,?)
+                """,
+                (
+                    (gene_pk, order, source, grade, reason)
+                    for order, (source, grade, reason) in enumerate(grades)
                 )
             )
             tissues = evidence.get("expression_by_tissue")
@@ -1455,27 +1527,6 @@ def import_predictions(
                     raise ValueError(f"invalid tissue statistics for {transcript_id}")
                 expression_evidence_rows += 1
             seen_genes.add(gene_id)
-            if len(description_rows) >= 500:
-                conn.executemany(
-                    """
-                    insert into gene_descriptions(
-                      gene_pk,transcript_pk,predicted_function,reliability_grade,
-                      grade_reason,evidence_json,source_run,source_key
-                    ) values (?,?,?,?,?,?,?,?)
-                    """,
-                    description_rows,
-                )
-                description_rows.clear()
-    if description_rows:
-        conn.executemany(
-            """
-            insert into gene_descriptions(
-              gene_pk,transcript_pk,predicted_function,reliability_grade,
-              grade_reason,evidence_json,source_run,source_key
-            ) values (?,?,?,?,?,?,?,?)
-            """,
-            description_rows,
-        )
     missing = set(gene_pk_by_id) - seen_genes
     if missing:
         raise ValueError(
@@ -1483,6 +1534,7 @@ def import_predictions(
         )
     return {
         "predictions": len(seen_genes),
+        "grade_counts": grade_counts,
         "expression_evidence_rows": expression_evidence_rows,
         "expression_statistic": expression_statistic or "",
         "source_run_counts": source_run_counts,
@@ -1515,6 +1567,7 @@ def finalize_database(
         "gene_identifiers",
         "transcripts",
         "gene_descriptions",
+        "gene_reliability_grades",
         "papers",
         "paper_local_ids",
         "gene_paper_refs",
