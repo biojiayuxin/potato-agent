@@ -150,6 +150,37 @@ def test_model_adapter_preserves_proxy_and_other_sessions(runtime_paths, effort)
     assert len(second.switches) == 1
 
 
+def test_compression_uses_selected_route_even_with_cached_client(runtime_paths, monkeypatch):
+    from agent import auxiliary_client
+    from agent.context_compressor import ContextCompressor
+
+    task = {"provider": "custom", "api_mode": "codex_responses"}
+    monkeypatch.setattr(auxiliary_client, "_get_auxiliary_task_config", lambda name: task)
+    monkeypatch.setattr(auxiliary_client, "_client_cache", {})
+    client = object()
+    deep = "gpt-6.2-sol.pmc1.DEEP"
+    astra = "gpt-6.3-astra.pmc1.ASTRA"
+    monkeypatch.setattr(auxiliary_client, "resolve_provider_client", lambda *a, **kw: (client, deep))
+    agent = _Agent()
+    compressor = agent.context_compressor = ContextCompressor(
+        model=deep, config_context_length=500_000, threshold_percent=0.5, quiet_mode=True,
+    )
+    for route in (deep, astra, deep):
+        apply_model_config(agent, _config(route, context_length=500_000, reasoning_effort="medium"))
+        cached, model = auxiliary_client._get_cached_client(
+            "custom", compressor.summary_model or None, api_mode="codex_responses",
+        )
+        assert cached is client
+        assert model == route
+        assert compressor.threshold_tokens == 250_000
+
+    # An explicit auxiliary model remains authoritative after a switch.
+    task["model"] = "fast"
+    apply_model_config(agent, _config(astra))
+    assert not compressor.summary_model
+    assert auxiliary_client._resolve_task_provider_model("compression")[1] == "fast"
+
+
 def test_model_adapter_clears_old_context_override_and_reasoning(runtime_paths, monkeypatch):
     from agent import model_metadata
 

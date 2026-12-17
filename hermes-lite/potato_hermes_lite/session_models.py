@@ -150,6 +150,29 @@ def _install_identity_prompt(agent: Any) -> None:
     agent._potato_identity_prompt_installed = True
 
 
+def _sync_compression_route(compressor: Any, config: dict[str, Any]) -> None:
+    """Keep automatic summaries on this session's route across client cache hits."""
+    from agent.auxiliary_client import _get_auxiliary_task_config
+    from agent.context_compressor import ContextCompressor
+
+    if not isinstance(compressor, ContextCompressor):
+        return
+    previous = getattr(compressor, "_potato_summary_route", None)
+    if compressor.summary_model and compressor.summary_model != previous:
+        return
+    # A shared custom client can retain the first session's default model.
+    # Pass the signed route explicitly only when compression follows this model.
+    task = _get_auxiliary_task_config("compression")
+    follows_main = (
+        not task.get("model")
+        and not task.get("base_url")
+        and task.get("provider") in (None, "", "auto", config["provider"])
+        and task.get("api_mode") in (None, "", config["api_mode"])
+    )
+    compressor.summary_model = config["model"] if follows_main else ""
+    compressor._potato_summary_route = compressor.summary_model
+
+
 def apply_model_config(agent: Any, value: dict[str, Any]) -> bool:
     """Apply a snapshot only while its session exclusively owns turn admission.
 
@@ -200,6 +223,7 @@ def apply_model_config(agent: Any, value: dict[str, Any]) -> bool:
             api_key=getattr(agent, "api_key", ""), provider=config["provider"],
             api_mode=config["api_mode"],
         )
+        _sync_compression_route(compressor, config)
         primary = getattr(agent, "_primary_runtime", None)
         if isinstance(primary, dict):
             primary.update({

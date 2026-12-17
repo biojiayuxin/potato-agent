@@ -14,7 +14,8 @@ during initialization (or by the earlier transition release). Existing `listen`
 settings are preserved.
 
 Each backend defines `model`, `base_url`, `api_key`, and `api_mode`.
-Each option defines `display_name`, `backend`, `reasoning_effort`, and
+The catalog accepts 1 to 10 options. Each option defines
+`display_name`, `backend`, `reasoning_effort`, and
 `context_length`. Dictionary order determines the frontend order. Multiple
 options may reference the same backend while using different reasoning or
 context settings. `default_option_id` explicitly chooses the default; runtime

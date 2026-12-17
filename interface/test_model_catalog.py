@@ -71,8 +71,41 @@ def test_fifth_option_can_be_selected_alongside_existing_routes(catalog):
     snapshot, backend = resolve_route(catalog, glm.route)
     assert (snapshot["reasoning_effort"], backend["model"]) == ("max", "glm-5.4")
 
-    options["sixth"] = options["glm"].copy()
-    with pytest.raises(ModelCatalogError):
+
+def test_astra_can_be_added_without_changing_existing_choices(catalog):
+    options = catalog["options"]
+    for name in ("deep-backup", "deepseek", "glm"):
+        options[name] = {**options["deep"], "display_name": name}
+    before = public_catalog(catalog)
+    deep = options["deep"]
+    backend = catalog["backends"][deep["backend"]]
+    catalog["backends"]["astra"] = {**backend, "model": "gpt-6.3-astra"}
+    options["astra"] = {
+        **deep, "display_name": "Astra", "backend": "astra", "reasoning_effort": "medium",
+    }
+
+    after = public_catalog(catalog)
+    assert_public(after)
+    assert after["options"][:-1] == before["options"]
+    models = model_options_from_catalog(after)
+    assert (models.primary_id, models.default_id) == ("deep", "fast")
+    astra = models.get("astra")
+    assert (astra.display_name, astra.model, astra.reasoning_effort) == ("Astra", "gpt-6.3-astra", "medium")
+    assert astra.context_length == models.primary.context_length == 500000
+    assert resolve_route(catalog, astra.route) == resolve_route(catalog, "astra")
+    assert resolve_route(catalog, astra.route)[1] == {**backend, "model": "gpt-6.3-astra"}
+
+
+def test_catalog_accepts_ten_options_and_rejects_eleven(catalog):
+    options = catalog["options"]
+    for number in range(3, 11):
+        options[f"choice-{number}"] = options["deep"].copy()
+    models = model_options_from_catalog(public_catalog(catalog))
+    assert len(models.options) == 10
+    assert resolve_route(catalog, models.options[-1].route)[0]["id"] == "choice-10"
+
+    options["choice-11"] = options["deep"].copy()
+    with pytest.raises(ModelCatalogError, match="1 to 10 options"):
         validate_catalog(catalog)
 
 

@@ -17,6 +17,7 @@ from typing import Any
 from interface.model_options import ModelOptionsError
 
 ROUTE_MARKER = ".pmc1."
+MAX_MODEL_OPTIONS = 10
 ID_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}\Z")
 SNAPSHOT_FIELDS = frozenset({
     "id", "display_name", "backend", "model", "provider", "api_mode",
@@ -55,8 +56,10 @@ def validate_catalog(config: dict[str, Any]) -> dict[str, Any]:
     if len(key) < 43:
         raise ModelCatalogError("Catalog signing key must have at least 256 bits of random entropy")
     backends, options = config.get("backends"), config.get("options")
-    if not isinstance(backends, dict) or not backends or not isinstance(options, dict) or not 1 <= len(options) <= 5:
-        raise ModelCatalogError("Catalog requires backends and one to five options")
+    if not isinstance(backends, dict) or not backends:
+        raise ModelCatalogError("Catalog requires at least one backend")
+    if not isinstance(options, dict) or not 1 <= len(options) <= MAX_MODEL_OPTIONS:
+        raise ModelCatalogError(f"Catalog requires 1 to {MAX_MODEL_OPTIONS} options")
     for backend_id, backend in backends.items():
         _id(backend_id)
         if not isinstance(backend, dict):
