@@ -10,6 +10,12 @@ metadata:
 
 # BUSCO Assessment
 
+**Use BUSCO's default analysis parameters.** Select the appropriate analysis mode and lineage dataset as described below. Leave unspecified analysis options at their software defaults, including gene prediction methods and search thresholds, even when asked to work independently or choose suitable settings.
+
+Change settings only when explicitly requested by the user or when a verified incompatibility with the software version, data type, or analysis goal requires it. Record the reason, original and revised settings, and verification evidence.
+
+Do not apply additional filtering or reclassify BUSCO results unless explicitly requested by the user.
+
 ## Overview
 
 Use this skill to evaluate assembly or annotation completeness with BUSCO. BUSCO can assess different FASTA input types:

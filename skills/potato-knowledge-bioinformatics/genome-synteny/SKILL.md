@@ -1,7 +1,7 @@
 ---
 name: genome-synteny
 description: 使用 Snakemake 控制基因组共线性分析；基于 Python MCScan/jcvi 和最长 CDS 代表转录本注释/序列，支持 macrosynteny 和指定基因区间 microsynteny，默认输入蛋白序列、--cscore=0.9，并输出 PDF 矢量图。
-version: 1.3.0
+version: 1.3.1
 author: Potato Agent
 license: MIT
 metadata:
@@ -30,6 +30,15 @@ metadata:
 3. 这不是全基因组 assembly alignment；若研究问题是大片段结构变异，应考虑 SyRI/plotsr 等全基因组比对流程。
 4. 为保证智能体重复性，优先生成并运行 Snakemake 流程，而不是临时拼接一串 shell 命令。
 
+## 参数变更须经用户明确许可
+
+**用户已明确指定的参数按其要求执行，其余分析和绘图参数沿用本技能及模板的默认值。未经用户明确许可，不得擅自增加、删除或修改这些参数。** 此规则同时适用于配置文件、Snakefile、实际命令和绘图输入。
+
+- 蛋白模式默认使用 `dbtype=prot`、`align_soft=diamond_blastp`、`cscore=0.9`、`minspan=30`、`no_strip_names=true`、`no_dotplot=true`，不启用 `seqpairs` 过滤。微观共线性默认使用 `--iter=1`。不得通过改写 ID、筛选匹配或删除区块绕过这些设置。
+- 可按实际数据和用户指定范围填写路径、样品名、染色体 ID、目标区间和输出文件名。可按可用资源调整线程、内存和调度设置，前提是不改变分析和绘图结果。以上适配无需另行请示。
+- 如需偏离默认值，先说明当前值、拟改值、原因及对结果的影响，取得用户明确同意后再执行相关步骤。不得因报错、噪音较多、图形不够美观或结果不符合预期而自行调参。使用默认值或执行用户已明确指定的设置无需再次请求许可。
+- 在工作目录保留实际生效的配置、完整执行命令和原始 JCVI PDF，便于复核。按用户要求交付结果，无需额外交付这些过程文件。
+
 ## 输入数据硬性要求：只使用最长 CDS 代表转录本
 
 1. 默认输入**蛋白序列**；只有用户明确提供或要求使用 CDS 时，才将 `mcscan.dbtype` 设为 `nucl` 并改用 CDS FASTA。
@@ -44,9 +53,11 @@ metadata:
 ## 绘图和交付硬性要求
 
 1. macrosynteny 必须使用 JCVI 官方 `python -m jcvi.graphics.karyotype` 绘图；microsynteny 必须使用 JCVI 官方 `python -m jcvi.graphics.synteny` 绘图。
-2. 除非用户明确要求对图像进行深度定制或修改，否则不得自行编写 Python、R、Matplotlib、ggplot2、Plotly 或其他绘图代码替代 JCVI 官方绘图命令。数据筛选和输入文件整理脚本不属于绘图代码，但不得改变 JCVI 的共线性结果语义。
-3. 若用户明确要求 JCVI 官方参数无法完成的深度定制，才可以编写定制绘图代码；执行前应说明将偏离 JCVI 官方绘图流程，并保留 JCVI 官方 PDF 作为基线结果。
-4. 默认只生成并向用户交付 **PDF 矢量图**，不生成 PNG 或 JPEG。除非用户明确要求其他格式，否则不得添加栅格图输出。
+2. 宏观主图沿用模板的 `--notex --chrstyle=rect` 和 `plot.layout`，`plot.line_pdf` 默认开启。微观图沿用下文的 `blocks.layout` 和 `--notex --glyphstyle=arrow --glyphcolor=orthogroup`。不得擅自改变画布尺寸、布局、配色、字体或连线样式。
+3. 用户明确要求标注基因、区分区块方向等时，使用 JCVI 原生参数或输入格式完成所需的最小调整，保留原始 ID 和匹配关系。此类要求不授权其他样式变更或 PDF 后处理。可以用脚本整理输入文件。
+4. **默认直接交付 JCVI 生成的原始 PDF，只可原样复制或重命名。** 未经用户明确许可，不得用自写代码替代 JCVI 绘图，也不得在调用 JCVI 后用 Matplotlib、pypdf、R 等工具叠加标题、图例、标注，或裁剪、重排、重绘、重新导出 PDF。交付前核对原图与交付文件的 SHA-256 一致。
+5. 若 JCVI 原生功能无法满足要求，先说明限制和拟采用的定制方式。仅在用户明确要求或同意该方式后才可执行，另存定制图并保留原始 JCVI PDF。
+6. 默认只生成并向用户交付 **PDF 矢量图**，不生成 PNG 或 JPEG。除非用户明确要求其他格式，否则不得添加栅格图输出。
 
 
 ## 运行前软件环境检查
@@ -75,7 +86,7 @@ potato-bio-run comparative-genomics which diamond lastdb lastal
 - `0.9` 是本技能默认值，较适合近缘马铃薯基因组，通常图更干净；
 - `0.99` 更接近 RBH/1:1，可能丢失弱但真实的共线性信号。
 
-若用户未指定，使用 `0.9`；若用户认为不合适，可调整 `config.yaml` 中的 `mcscan.cscore`。
+若用户未指定，告知后直接使用 `0.9`。仅当用户明确指定或同意其他值时，才调整 `config.yaml` 中的 `mcscan.cscore`。
 
 ## 项目结构
 
@@ -108,7 +119,7 @@ cp "$SKILL_DIR/templates/Snakefile" "$WORK/Snakefile"
 - `env_prefix`：`mcscan_jcvi` 环境路径；
 - `species.a` / `species.b`：前缀、标签、GFF3、蛋白/CDS FASTA；
 - `mcscan.dbtype`：`prot` 或 `nucl`；
-- `mcscan.align_soft`：蛋白模式推荐 `diamond_blastp`；
+- `mcscan.align_soft`：蛋白模式默认 `diamond_blastp`；
 - `mcscan.cscore`：默认 `0.9`；
 - `mcscan.minspan`：默认 `30`；
 - `plot.seqids_a` / `plot.seqids_b`：展示的染色体；
@@ -173,7 +184,7 @@ python -m jcvi.compara.synteny mcscan ref.bed ref.query.lifted.anchors \
   -o ref.query.i1.blocks
 ```
 
-`--iter=1` 表示为每个参考区域选取一个最佳匹配区域；如果要展示多倍化或多个匹配区域，可提高 `--iter`。
+`--iter=1` 表示为每个参考区域选取一个最佳匹配区域。若需展示多个匹配区域，须经用户明确指定或同意后才可提高 `--iter`。
 
 2. 全部比对和完整 blocks 生成完成后，按用户给定的参考基因起止区间，从 `ref.query.i1.blocks` 中截取目标 rows。下面的 `START_GENE` / `END_GENE` 必须替换为用户指定区间在 BED 第 4 列中对应的代表转录本 ID；若未提供区间，先向用户确认，不得自行套用固定区间。例如：
 
@@ -233,7 +244,7 @@ python -m jcvi.graphics.synteny blocks ref_query.plot.bed blocks.layout \
   --outputprefix target_region.microsynteny
 ```
 
-若需要标记起止基因，可加：
+若用户要求标记基因，使用对应的 BED 第 4 列 ID 传给 `--genelabels`。以标记起止基因为例：
 
 ```bash
 --genelabelsize=5 --genelabels=START_GENE,END_GENE
@@ -283,10 +294,4 @@ results/<pair>.macrosynteny.line.pdf
 
 若 `--cscore` 太低，蛋白模式可能保留旁系同源/重复基因家族信号，导致 macrosynteny 图中出现很多小的跨染色体连接。不要直接解释为大规模染色体重排。
 
-建议处理顺序：
-
-1. 先确认 `--cscore` 是否为默认 `0.9`；
-2. 必要时提高到 `0.99`；
-3. 或提高 `mcscan.minspan`；
-4. 若染色体编号已知一一对应，可用 `mcscan.seqpairs` 只展示期望染色体对；
-5. 真正研究结构变异时另用全基因组比对流程。
+先核对实际使用的 `--cscore` 和区块分布。可向用户建议将 `--cscore` 提高到 `0.99`、提高 `mcscan.minspan`，或在染色体已知一一对应时使用 `mcscan.seqpairs` 限定染色体对。说明可能丢失的信号，**未经用户明确许可不得执行这些调整**。若研究目标是结构变异，建议另用全基因组比对流程。

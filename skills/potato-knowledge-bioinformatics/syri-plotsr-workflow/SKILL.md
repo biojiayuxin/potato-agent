@@ -11,6 +11,12 @@ metadata:
 
 # SyRI + plotsr Whole-Genome Workflow
 
+**By default, run nucmer → delta-filter → show-coords → SyRI → plotsr using the analysis methods and parameters provided by this skill.** Even when the user asks you to work independently or choose suitable settings, keep the analysis parameters in the template and leave unspecified options at their software defaults. Do not add or remove filters, adjust alignment thresholds, override software defaults, or replace analysis tools based on experience alone.
+
+If the user explicitly requests different methods or parameters, or if you verify that the software version, data type, or analysis goal is incompatible with the template, adjust only the affected steps. Record the reason for each change, the parameter values before and after the change, and the evidence used to verify it. If a problem involves file paths, environment configuration, or the requested output format, fix that issue first and preserve the original analysis logic.
+
+Before running the analysis, compare the commands you plan to execute with the template provided by this skill and correct any unjustified parameter changes.
+
 **Important:** Before running this workflow, first confirm the planned parameter settings with the user, especially the thread count (`THREADS`, `nucmer -t`, and `syri --nc`). Only execute the workflow after the user has explicitly approved the parameters.
 
 Use this skill when the user wants to run a full genome-vs-genome comparison workflow based on:

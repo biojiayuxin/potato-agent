@@ -7,6 +7,8 @@ description: Anchor-first ortholog discovery between two genomes with MCScan/jcv
 
 Use this skill to find orthologous genes between two genomes from GFF3 annotation and protein or CDS FASTA files. The workflow uses MCScan/jcvi as the alignment and synteny engine, prefers `.anchors` evidence, and can fall back to `.last.filtered` hits when a query gene has no anchor-supported ortholog.
 
+**Follow the methods, filters, and parameters in the templates and scripts.** Keep tool defaults for unspecified options, even when asked to work independently or choose suitable settings. Change only what the user explicitly requests or what a verified incompatibility with the software version, data type, or analysis goal requires. Record the reason, original and revised settings, and verification evidence. Do not apply additional filtering or reclassify the workflow results unless explicitly requested by the user.
+
 ## Workflow
 
 | Step | Output |

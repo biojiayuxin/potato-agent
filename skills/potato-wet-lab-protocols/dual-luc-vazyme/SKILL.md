@@ -1,6 +1,6 @@
 ---
 name: dual-luc-vazyme
-description: 植物组织 Dual-LUC 检测：参照 Vazyme DL101 试剂盒制定组织裂解、试剂配制、双荧光素酶活性测定与周期估算。
+description: 植物瞬时表达 Dual-LUC 检测：以 pGreenII 0800-LUC 和常规双元效应载体为基础，衔接烟草注射技能与 Vazyme DL101 组织检测。
 version: 1.0.0
 author: Potato Agent
 metadata:
@@ -8,19 +8,20 @@ metadata:
     tags: [plant, dual-luc, luciferase, vazyme, dl101, wet-lab, protocol]
 ---
 
-# 植物组织双荧光素酶报告基因检测（Vazyme DL101）
+# 植物瞬时表达双荧光素酶报告基因检测（0800-LUC / Vazyme DL101）
 
 本技能依据诺唯赞（Vazyme）Dual Luciferase Reporter Assay Kit（DL101，Version 25.1）说明书编写，仅供用户参考。用户应根据实际使用试剂盒的说明书确定实验流程及具体条件。
 
 ## 适用范围与输入
 
-用于植物组织双荧光素酶报告基因（Dual-LUC）实验的样品裂解、试剂配制、发光检测、结果整理及周期估算。先测定萤火虫荧光素酶（Firefly luciferase，LUC）活性，再于同一反应液中加入海肾荧光素酶检测试剂，抑制前一反应并测定海肾荧光素酶（Renilla luciferase，REN）活性，以 REN 作为内参。
+用于以 pGreenII 0800-LUC 为报告载体、常规植物双元表达载体为效应载体的植物瞬时表达 Dual-LUC 实验，覆盖载体组合确认、烟草注射后的取样衔接、组织裂解、试剂配制、发光检测、结果整理及周期估算。先测定萤火虫荧光素酶（Firefly luciferase，LUC）活性，再于同一反应液中加入海肾荧光素酶检测试剂，抑制前一反应并测定海肾荧光素酶（Renilla luciferase，REN）活性，以 REN 作为内参。
 
-起始材料为已完成报告基因表达及既定处理、研磨成粉末的植物组织，每个样本约 200 mg。主体流程从加入裂解液开始，至两次发光检测完成并记录结果结束。载体构建、植物材料培养、报告基因导入、表达培养和取样研磨的具体流程另行安排。
+报告载体中的启动子片段按用户实际实验需要设计，通常为 **1.5–3 kb**，与 LUC 构成启动子-LUC 融合；效应基因置于常规植物双元表达载体。农杆菌制备、烟草叶片注射、注射后培养和取样按 [tobacco-infiltration 技能](../tobacco-infiltration/SKILL.md) 执行，本技能不重复展开。起始材料为已完成取样并研磨成粉末的植物组织，每个样本约 200 mg；主体流程从加入裂解液开始，至两次发光检测完成并记录结果结束。
 
 按任务需要确认以下信息，已有信息直接采用：
 
 - 试剂盒名称、货号与说明书版本，植物种类、组织类型、处理条件及样品状态。
+- 报告载体是否为 pGreenII 0800-LUC、启动子片段长度和测序状态；效应基因是否已置于常规植物双元表达载体并完成确认。
 - 独立样本数、生物学重复、每份裂解上清的检测复孔数，以及对照和本底检测孔的设置。
 - 每个样本可用组织量、拟用裂解液体积，以及是否已完成取样和研磨。
 - 检测仪器类型、单次积分时间、加样方式、有效检测孔数和离心机单批容量。
@@ -30,10 +31,18 @@ metadata:
 
 | 任务 | 参考文件与使用方式 |
 | --- | --- |
+| 农杆菌制备、烟草叶片注射、注射后培养或取样 | 读取 [tobacco-infiltration 技能](../tobacco-infiltration/SKILL.md)，以该技能和实际实验条件为准；本技能不重复展开这些步骤 |
 | 植物组织裂解、双荧光素酶检测或实验排期 | 读取 [references/protocol.md](references/protocol.md)，核对样品用量、裂解条件及单管或酶标板检测分支 |
 | 配制裂解液、复溶底物、计算批量用量或查询试剂保存条件 | 读取 [references/reagents.md](references/reagents.md) |
 
-Hermes 调用：`skill_view(name="dual-luc-vazyme", file_path="references/protocol.md")` 或 `skill_view(name="dual-luc-vazyme", file_path="references/reagents.md")`。给出完整流程时先读取流程文件；涉及配液时再读取试剂文件。仅查询配方时无需加载完整流程。
+Hermes 调用：`skill_view(name="dual-luc-vazyme", file_path="references/protocol.md")` 或 `skill_view(name="dual-luc-vazyme", file_path="references/reagents.md")`。涉及烟草注射、培养或取样时，再读取 `tobacco-infiltration` 技能并以其参数为准。给出完整流程时先读取流程文件；涉及配液时再读取试剂文件。仅查询配方时无需加载完整流程。
+
+## 常规流程衔接
+
+1. 将按实验需要设计的启动子片段克隆至 pGreenII 0800-LUC，确认启动子-LUC 构建；将效应基因置于常规植物双元表达载体并完成构建确认。
+2. 按 [tobacco-infiltration 技能](../tobacco-infiltration/SKILL.md) 完成农杆菌制备、烟草叶片注射、注射后培养和取样，不在本技能重复这些操作。
+3. 设置背景对照：仅含启动子-LUC 报告构建，不加入效应因子；效应组在此基础上加入效应载体。
+4. 取样后将组织研磨成粉末，再按 [references/protocol.md](references/protocol.md) 和 [references/reagents.md](references/reagents.md) 完成 DL101 裂解、LUC/REN 检测和结果整理。
 
 ## 实验前准备
 
@@ -41,7 +50,7 @@ Hermes 调用：`skill_view(name="dual-luc-vazyme", file_path="references/protoc
 
 | 类别 | 准备要求 |
 | --- | --- |
-| 实验材料 | 已研磨的植物组织粉末，约 200 mg/样本；记录样品编号、处理组及重复关系。取样和研磨需提前完成；如尚未完成，另备适合该组织的研磨设备与耗材 |
+| 实验材料 | 按烟草注射技能完成取样并研磨的植物组织粉末，约 200 mg/样本；记录样品编号、处理组及重复关系。如尚未完成取样和研磨，先读取该技能并准备相应材料与耗材 |
 | 仪器 | 可检测化学发光的发光检测仪或酶标仪；匹配微量离心管、可达到规定离心条件的离心机；移液器或排枪、计时器。需称取组织时另备天平 |
 | 耗材 | 每个样本至少 1 支裂解离心管；另行转移上清时增加 1 支洁净管。每个检测反应占 1 支检测管或 1 个不透明酶标板孔，两次读数使用同一容器。检测容器的工作容量应满足终体积 220 μL，并留有混匀空间；另备吸头、管架、冰盒及避光分装管 |
 | 试剂 | 每个样本使用 200–500 μL 1× Cell Lysis Buffer；每个检测反应使用 20 μL 裂解上清、100 μL Firefly 检测试剂及 100 μL 新鲜配制的 Renilla 工作液。配液所需 ddH₂O 及必要时补足 Renilla 底物原液体积的无水乙醇另备 |
@@ -49,7 +58,7 @@ Hermes 调用：`skill_view(name="dual-luc-vazyme", file_path="references/protoc
 
 检测前将裂解上清与两种检测试剂平衡至室温。1× 裂解液配制后置于冰上备用；Renilla 底物原液使用时暂存于冰上，配成工作液后置于室温避光备用。不同试剂的温度要求见配方文件。
 
-按实际检测反应数核算用量，包含检测复孔、对照和本底检测孔。说明书规定预实验测定仅加底物的本底信号；空白体系及背景处理方式应预先确定并记录。净需求、移液损耗及仪器管路死体积分开核算，不将检测试剂盒的 100 次反应规格等同于 100 个独立样本。
+按实际检测反应数核算用量，包含检测复孔、背景对照和本底检测孔。背景对照为仅含启动子-LUC 报告构建、不加入效应因子的处理。说明书规定预实验测定仅加底物的本底信号；空白体系及背景处理方式应预先确定并记录。净需求、移液损耗及仪器管路死体积分开核算，不将检测试剂盒的 100 次反应规格等同于 100 个独立样本。
 
 ## 周期估算
 
@@ -65,7 +74,7 @@ Hermes 调用：`skill_view(name="dual-luc-vazyme", file_path="references/protoc
 
 对于逐孔依次读数的仪器，单批已知定时小计为 `6 + R/30` 至 `17 + R/3 min`。完整周期还需加入称样、加液、混匀、离心机升降速、上清转移、室温平衡、仪器换孔或进样、结果记录及设备等待时间；这些操作在说明书中未定时。其他读数方式按仪器实际运行程序核算。
 
-首次试剂复溶与分装、取样研磨、仪器预约和预实验另列为实验前准备，提前量按实际条件估算。超出离心或检测容量时分别核算批次；检测批量还受加样至读数时间限制，不能默认整板样本可同时加底物后依次完成读取。同批裂解和离心时间不乘以样本数，人工移液量则应随样本数及复孔数计入。完整排期的假设应明示。
+首次试剂复溶与分装、取样研磨、仪器预约和预实验另列为实验前准备，提前量按实际条件估算。烟草注射、注射后培养和取样的周期按 [tobacco-infiltration 技能](../tobacco-infiltration/SKILL.md) 另行估算，不计入以下 DL101 检测周期。超出离心或检测容量时分别核算批次；检测批量还受加样至读数时间限制，不能默认整板样本可同时加底物后依次完成读取。同批裂解和离心时间不乘以样本数，人工移液量则应随样本数及复孔数计入。完整排期的假设应明示。
 
 ## 检测、结果整理与保存
 
@@ -73,8 +82,12 @@ Hermes 调用：`skill_view(name="dual-luc-vazyme", file_path="references/protoc
 
 结果整理时，按预先确定且适用于当前空白体系的方法处理相应本底，再对同一检测反应计算 `LUC/REN`，作为以内参归一化的相对荧光素酶活性。需表示相对于对照组的倍数时，再以对照组归一化活性的均值进行归一化，并说明计算方法。检测复孔与独立生物学重复分别标记；REN 接近本底、背景校正后非正值或读数超出仪器量程时，应先核查原始数据和检测条件，不直接计算活性比值。
 
+方法论文在其特定 Promega 试剂和 Turner 20/20 仪器条件下，以 REN 高于 100 RLU 作为保证数据误差可比较的经验条件；该数值不作为 DL101 或其他仪器的通用阈值。论文还报告，表达时间超过约 8 d 后组间差异可能减弱，报告构建在侵染混合液中的比例低于 10% 时比值更易波动；这些是论文体系中的经验观察，烟草注射、培养时间和取样安排仍按本地技能及实际实验条件调整。
+
 说明书未规定植物组织裂解上清的保存温度与期限，流程中不设置未经确认的跨日暂停点，裂解后衔接检测。剩余上清的保存按实际试剂盒说明书或已验证的实验室方案执行。检测试剂的分装、避光及保存条件见 [references/reagents.md](references/reagents.md)。
 
 ## 方法来源文献
 
 Vazyme Biotech Co., Ltd.（诺唯赞）。《Dual Luciferase Reporter Assay Kit 使用说明书》，产品编号 DL101，规格 DL101-01（100 rxns），Version 25.1。方法参数依据“产品组分”“保存条件”“注意事项”和“实验流程”中的植物组织裂解及双荧光素酶检测部分。说明书未标注独立出版年份或 DOI。
+
+Hellens R, Allan AC, Friel EN, et al. *Transient expression vectors for functional genomics, quantification of promoter activity and RNA silencing in plants*. **Plant Methods**. 2005;1:13. [doi:10.1186/1746-4811-1-13](https://doi.org/10.1186/1746-4811-1-13)。本技能参考该文献的 pGreenII 0800-LUC 载体结构、启动子-LUC/效应因子组合、背景对照和 Dual-LUC 判读；烟草注射、培养和取样根据本地 `tobacco-infiltration` 技能及实际实验条件调整，不直接照搬论文参数。

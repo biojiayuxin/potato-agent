@@ -24,7 +24,7 @@ metadata:
 4. **MFEprimer 负责 pair-aware in-silico PCR 特异性筛查**；最终推荐必须参考 MFEprimer 对用户目标 genome FASTA 的结果。
 5. 最终结果要包含推荐引物、淘汰原因、特异性判断和湿实验验证提醒。
 
-本技能必须保持多用户通用性：不要写死个人项目目录、一次性任务路径或单个用户的输入文件。可写死当前系统共享工具路径 `/opt/micromamba/envs/primer-tools/bin/python`，因为这是部署层面的 primer3-py 运行环境；输入、输出、基因组和注释路径仍应由用户提供或由公共资源解析得到。
+本技能必须保持多用户通用性：不要写死个人项目目录、一次性任务路径或单个用户的输入文件。可写死当前系统共享工具路径 `/opt/potato-bio/current/primer-tools/bin/python`，因为这是部署层面的 primer3-py 运行环境；输入、输出、基因组和注释路径仍应由用户提供或由公共资源解析得到。
 
 ## When to Use
 
@@ -48,7 +48,7 @@ metadata:
 当前系统的默认工具：
 
 ```bash
-PRIMER_PYTHON=/opt/micromamba/envs/primer-tools/bin/python
+PRIMER_PYTHON=/opt/potato-bio/current/primer-tools/bin/python
 $PRIMER_PYTHON -c "import primer3; print(primer3.__version__)"
 
 mfeprimer version
@@ -141,7 +141,7 @@ primer_design_<target>/
 
 ### Stage 1: primer3-py 设计候选引物
 
-使用 `/opt/micromamba/envs/primer-tools/bin/python` 运行 primer3-py。不要使用系统默认 `python`，当前环境可能没有该命令。
+使用 `/opt/potato-bio/current/primer-tools/bin/python` 运行 primer3-py。不要使用系统默认 `python`，当前环境可能没有该命令。
 
 最小设计参数：
 
@@ -387,7 +387,7 @@ RT-qPCR 特别注意：跨 exon junction 设计不能替代 genome specificity c
 - [ ] 直接序列输入已直接进入核心设计流程。
 - [ ] 非序列输入已使用 `potato-gene-search` / `genome-sequence-extraction` 或等价方法提取目标序列。
 - [ ] 已确认或说明 genome FASTA、annotation、assay_type 和 product_size。
-- [ ] 已用 `/opt/micromamba/envs/primer-tools/bin/python` 运行 primer3-py。
+- [ ] 已用 `/opt/potato-bio/current/primer-tools/bin/python` 运行 primer3-py。
 - [ ] primer3-py 生成了多对候选，而不是只用第一对。
 - [ ] 已完成 thermo 检查，并记录 hairpin/dimer/end-stability 风险。
 - [ ] 已运行或明确说明无法运行 MFEprimer specificity check。

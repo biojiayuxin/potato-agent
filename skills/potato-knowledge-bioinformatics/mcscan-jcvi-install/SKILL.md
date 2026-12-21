@@ -25,7 +25,7 @@ For a separate installation, choose a writable prefix:
 
 ```bash
 ENV="${MCSCAN_JCVI_ENV:-$HOME/.micromamba/envs/mcscan_jcvi}"
-/opt/micromamba/bin/micromamba create -y -p "$ENV" \
+/opt/potato-bio/bin/micromamba create -y -p "$ENV" \
   -c conda-forge -c bioconda \
   python=3.11 \
   jcvi \
@@ -43,7 +43,7 @@ ENV="${MCSCAN_JCVI_ENV:-$HOME/.micromamba/envs/mcscan_jcvi}"
 If the environment was already created without `ete4`, add it:
 
 ```bash
-/opt/micromamba/bin/micromamba install -y -p "$ENV" -c conda-forge -c bioconda ete4
+/opt/potato-bio/bin/micromamba install -y -p "$ENV" -c conda-forge -c bioconda ete4
 ```
 
 ## Why include these packages

@@ -5,6 +5,8 @@ description: "HiFi + Hi-C 数据的 hifiasm 分型基因组组装执行方案；
 
 # hifiasm HiFi + Hi-C haplotype-resolved assembly
 
+**沿用模板和脚本中的分析方法、过滤条件及参数。** 即使用户要求自主完成分析或选择合适的设置，也应保留未显式指定的工具默认值。仅在用户明确要求，或经核实软件版本、数据类型或分析目标与现有流程不兼容时，才调整必要的部分。记录变更原因、调整前后的设置及验证依据。未经用户明确要求，不要对内置流程的结果进行额外过滤或重新分类。
+
 用于用户提供 PacBio HiFi reads 和 Hi-C paired-end reads，希望用 hifiasm 获得 hap1/hap2 分型 contig 的任务。马铃薯二倍体、杂合材料优先使用本流程。
 
 ## 触发场景
@@ -27,9 +29,9 @@ description: "HiFi + Hi-C 数据的 hifiasm 分型基因组组装执行方案；
    ```bash
    command -v hifiasm || true
    command -v seqkit || true
-   /opt/micromamba/bin/micromamba --version 2>/dev/null || true
+   /opt/potato-bio/bin/micromamba --version 2>/dev/null || true
    ```
-   本服务器即使 PATH 中没有 micromamba，通常也有 `/opt/micromamba/bin/micromamba`。
+   本服务器即使 PATH 中没有 micromamba，通常也有 `/opt/potato-bio/bin/micromamba`。
    如果既有脚本显式写了 `ENV=/path/to/workdir/envs/hifiasm` 并 `export PATH="${ENV}/bin:${PATH}"`，必须按脚本同样的 PATH 验证，而不是只看当前 shell：
    ```bash
    ENV=/path/to/workdir/envs/hifiasm
@@ -48,7 +50,7 @@ description: "HiFi + Hi-C 数据的 hifiasm 分型基因组组装执行方案；
    ```
 6. 若缺少软件，优先安装到用户/共享 micromamba 环境目录，**不要默认装到项目工作目录**，避免项目目录膨胀和后续混淆。先确认用户指定的环境位置；若无特别指定，可使用 `$HOME/.micromamba/envs/hifiasm` 这类 micromamba envs 目录：
    ```bash
-   MAMBA=/opt/micromamba/bin/micromamba
+   MAMBA=/opt/potato-bio/bin/micromamba
    ROOT="${MAMBA_ROOT_PREFIX:-$HOME/.micromamba}"
    ENV=${ROOT}/envs/hifiasm
    MAMBA_ROOT_PREFIX="${ROOT}" ${MAMBA} create -y -p "${ENV}" \
