@@ -17,6 +17,7 @@ profile potato-web-task flags=(mediate_deleted,attach_disconnected.path=/potato-
     /mnt/data/public_data/{,**} r,
     owner /{home,mnt/data}/hmx*/{,**} mrwixk,
     owner /{tmp,var/tmp,dev/shm}/** mrwixk,
+    owner link subset /dev/shm/sem.mp-???????? -> /dev/shm/sem.??????,
     owner /run/potato-web-browser/*.sock rw,
     # systemd owns the listener in a different mount namespace from web tasks.
     # Keep disconnected objects under a separate prefix with only this grant.
