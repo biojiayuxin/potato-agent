@@ -23,6 +23,7 @@ profile potato-web-task flags=(mediate_deleted,attach_disconnected.path=/potato-
     # Keep disconnected objects under a separate prefix with only this grant.
     owner /potato-disconnected/run/potato-web-browser/*.sock rw,
     include if exists <local/potato-web-task>
+    include if exists <local/potato-web-task-slurm>
     /dev/{null,zero,full,tty,ptmx} rw,
     /dev/{u,}random r,
     owner /dev/pts/[0-9]* rw,
@@ -35,5 +36,9 @@ profile potato-web-task flags=(mediate_deleted,attach_disconnected.path=/potato-
     /var/cache/fontconfig/{,**} r,
     # Process identity and download FD validation. Host proc directories stay hidden.
     owner @{PROC}/@{pid}/{stat,status,cmdline,maps,auxv} r,
+    owner @{PROC}/@{pid}/attr/current r,
+    # libapparmor reads the label after slurmstepd drops privileges. The
+    # pre-exec proc entry is still owned by root. Host hidepid remains in force.
+    @{PROC}/@{pid}/attr/apparmor/current r,
     owner @{PROC}/@{pid}/fd/[0-9]* r,
 }

@@ -1,0 +1,6 @@
+# Install only after the required SPANK plugin is active on all compute nodes.
+/etc/slurm/{slurm.conf,plugstack.conf} r,
+/run/munge/munge.socket.2 rw,
+# The Interface's private mount namespace sees the host MUNGE listener here.
+/potato-disconnected/run/munge/munge.socket.2 rw,
+owner /var/spool/slurmd/job[0-9]*/slurm_script rix,

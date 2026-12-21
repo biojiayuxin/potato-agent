@@ -30,6 +30,10 @@ hermes:
 
 安排在测试账号空闲时切换，关闭旧的 Interface TUI bridge 和该账号原有的网关进程。部署更新后的 Interface 代码，用仓库的 `refresh_hermes_systemd_units.py --user canary --expect-count N --require-existing-set --apply` 刷新该账号的 unit（N 为映射中的账号总数，该命令会核对现有 unit 集合），并在维护窗口重启 Interface 使旧 bridge 退出。新网关会拉起对应的浏览器 socket。最后用该账号重新登录并启动工作区。在其他账号上启用时也需刷新相应 unit 并切换已运行的进程。
 
+## 可选的 Slurm 支持
+
+在开放网页任务访问 MUNGE 前，先按 [Slurm 部署和验收步骤](slurm/README.md) 在所有计算节点安装强制执行的 SPANK 插件。调度器在节点上创建新进程，提交端的 AppArmor 标签不会自动传过去。
+
 ## 验收与撤回
 
 进入已启用隔离的测试账号，在网页智能体的终端中运行下面的检查。网页服务和 systemd 的浏览器监听套接字处于不同的挂载命名空间，从此入口可以验证 AppArmor 对实际连接的授权。`--url` 会调用智能体的导航和截图工具，验证外部域名解析并读取生成的 PNG。省略该参数可执行离线检查。
