@@ -46,3 +46,31 @@ hermes:
 2. 使用浏览器工具访问普通网页，执行 JavaScript 并截图。访问 `chrome://sandbox`，确认 PID namespace、network namespace 和 Seccomp-BPF 均显示 Yes。浏览器内访问 `file:///proc/` 时应只见私有进程，不能看到宿主选定的 PID 或 `cpuinfo`。
 3. 启动后台任务，关闭网页，再登录查看任务结果。停止用户网关后，检查该用户的浏览器 service、socket 和 Chromium 子进程都已退出。
 4. 撤回时从映射列表移除该账号，趁空闲停止旧网关和浏览器 service/socket，刷新对应的 unit，并重启 Interface 以回收旧 bridge。最后重新登录验证。
+
+## 网页任务共享命令
+
+网页终端的默认工具目录只发布 Snakemake 和 MFEprimer 两个命令，跟随 `/opt/potato-bio/current` 的版本切换。保留系统的 Python、pip、R 和 OpenSSL。通过 `potato-bio-run` 显式选择环境时，优先使用该环境的工具，Slurm 使用系统客户端。网页任务可执行 micromamba，默认环境根目录为各自的 `$HOME/.micromamba`。
+
+`micromamba` 统一安装到 `/opt/potato-bio/bin/micromamba`。共享环境通过 `current` 链接发布，由 `potato-web-task` 的共享软件规则提供读取和执行权限。新增环境应由 root 管理，禁止把可由其他账号写入的目录添加到公共命令搜索路径。
+
+从部署源根目录安装。更新前备份已有文件，核对目标命令归 root 管理，并确认普通账号不能改写其内容或替换上级目录。
+
+```bash
+set -eu
+web=/usr/local/libexec/potato-web
+install -d -o root -g root -m 0755 "$web/bin"
+for pair in workflow-runner/snakemake primer-tools/mfeprimer; do
+    target="/opt/potato-bio/current/${pair%/*}/bin/${pair#*/}"
+    test -x "$target"
+    test "$(stat -Lc %U "$target")" = root
+    ln -sfn "$target" "$web/bin/${pair#*/}"
+    ln -sfn "$target" "/usr/local/bin/${pair#*/}"
+done
+bash -n packaging/libexec/potato-bio-run
+install -m 0755 packaging/libexec/potato-bio-run /usr/local/bin/potato-bio-run.new
+mv -Tf /usr/local/bin/potato-bio-run.new /usr/local/bin/potato-bio-run
+install -m 0644 packaging/web-sandbox/check_tools.py "$web/"
+install -m 0644 packaging/web-sandbox/potato-web-tools.sh /etc/profile.d/
+```
+
+切换版本后，在新网页终端运行 `python3 -IS /usr/local/libexec/potato-web/check_tools.py`。该检查核对共享工具实际路径，确认网页终端及两个共享环境中的 `sbatch` 和 `srun` 都指向系统客户端，并运行文本排序流程。Slurm 作业隔离另按 [Slurm 验收步骤](slurm/README.md#验收与回滚)验证。

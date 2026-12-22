@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -lt 2 ]]; then
+  echo "Usage: potato-bio-run ENV COMMAND [ARG ...]" >&2
+  exit 2
+fi
+
+env_name="$1"
+shift
+if [[ ! "$env_name" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
+  echo "Invalid Potato bioinformatics environment: $env_name" >&2
+  exit 2
+fi
+
+bio=/opt/potato-bio
+current_root=$bio/current
+release_root=$bio/releases
+prefix="$current_root/$env_name"
+if [[ ! -L "$prefix" ]]; then
+  echo "Environment is not published: $prefix" >&2
+  exit 127
+fi
+
+if ! resolved_prefix="$(readlink -f -- "$prefix")"; then
+  echo "Environment target cannot be resolved: $prefix" >&2
+  exit 126
+fi
+case "$resolved_prefix" in
+  "$release_root"/*) ;;
+  *)
+    echo "Environment target is outside $release_root: $resolved_prefix" >&2
+    exit 126
+    ;;
+esac
+if [[ ! -d "$resolved_prefix/bin" ]]; then
+  echo "Environment has no bin directory: $resolved_prefix" >&2
+  exit 127
+fi
+
+# SPANK also applies this label to jobs that have no login-shell environment.
+system_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+if [[ -r /proc/self/attr/current ]] && IFS= read -r label < /proc/self/attr/current &&
+    [[ "$label" == "potato-web-task (enforce)" ]]; then
+  web=/usr/local/libexec/potato-web
+  export PATH="$resolved_prefix/bin:$web/bin:$bio/bin:$system_path"
+  export MAMBA_ROOT_PREFIX="$HOME/.micromamba"
+else
+  export PATH="$resolved_prefix/bin:$bio/bin:$system_path"
+fi
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${TMPDIR:-/tmp}/potato-xdg-cache-${UID}}"
+export MPLCONFIGDIR="${MPLCONFIGDIR:-${TMPDIR:-/tmp}/potato-matplotlib-${UID}}"
+install -d -m 0700 "$XDG_CACHE_HOME" "$MPLCONFIGDIR"
+
+exec "$@"

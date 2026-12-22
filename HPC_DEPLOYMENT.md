@@ -256,14 +256,14 @@ apt-get update
 apt-get install -y python3.12 python3.12-venv python3-pip git curl rsync sudo build-essential postgresql postgresql-client
 ```
 
-`micromamba` 推荐系统级安装到 `/opt/micromamba/bin/micromamba`，但环境根目录使用每个
+`micromamba` 推荐系统级安装到 `/opt/potato-bio/bin/micromamba`，但环境根目录使用每个
 Linux 用户自己的 `$HOME/.micromamba`。这样网页用户运行 Hermes skill 时，可以在自己的 home
 下创建和维护自己的环境。网页 AppArmor 基础策略覆盖 `/opt/potato-bio/` 和 Lite release；对位于其他 `/opt` 前缀的 micromamba 或工作流依赖，要按实际工具配置只读/执行权限，并从网页任务验收。
 
 已部署服务器上的约定配置是：
 
 ```text
-binary: /opt/micromamba/bin/micromamba
+binary: /opt/potato-bio/bin/micromamba
 profile: /etc/profile.d/micromamba.sh
 MAMBA_ROOT_PREFIX: $HOME/.micromamba
 ```
@@ -291,11 +291,16 @@ MAMBA_ROOT_PREFIX: $HOME/.micromamba
 共享环境统一使用以下布局：
 
 ```text
+/opt/potato-bio/bin/micromamba
 /opt/potato-bio/mamba-root
 /opt/potato-bio/releases/<environment>/<release-id>
 /opt/potato-bio/current/<environment> -> ../releases/<environment>/<release-id>
 /opt/potato-bio/manifests
 ```
+
+共享命令使用稳定路径。将 `/usr/local/bin/snakemake` 指向 `/opt/potato-bio/current/workflow-runner/bin/snakemake`，
+将 `/usr/local/bin/mfeprimer` 指向 `/opt/potato-bio/current/primer-tools/bin/mfeprimer`。
+技能需要专用解释器时，使用相应的 `current/<environment>/bin/python`。保留各账号的 `$HOME/.micromamba`。
 
 `releases` 中的版本安装后不可原地升级；升级时创建新 release，验收后原子切换 `current` symlink。
 `/opt/potato-bio/mamba-root` 只供 root 构建共享环境，不能设置为普通用户的默认
@@ -323,7 +328,7 @@ set -euo pipefail
 BIO_RELEASE_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 BIO_PREFIX="/opt/potato-bio/releases/${BIO_ENV_NAME}/${BIO_RELEASE_ID}"
 BIO_MANIFEST_BASE="/opt/potato-bio/manifests/${BIO_ENV_NAME}-${BIO_RELEASE_ID}"
-MAMBA=/opt/micromamba/bin/micromamba
+MAMBA=/opt/potato-bio/bin/micromamba
 PINNED_SPECS=(
   # 每行填写一个经过审查的 "package=version"，不要使用无约束的包名。
 )
@@ -368,68 +373,16 @@ mv -Tf "/opt/potato-bio/current/.${BIO_ENV_NAME}.new" \
 #### 安装 `potato-bio-run`
 
 专业分析环境统一用 `potato-bio-run ENV COMMAND [ARG ...]` 调用，无需 `conda activate`。环境是否可用由
-root 在 `/opt/potato-bio/current` 发布的 symlink 决定，启动器本身不维护环境名称清单。下面的安装使用
-临时文件做语法检查，再原子替换系统入口：
+root 在 `/opt/potato-bio/current` 发布的 symlink 决定，启动器本身不维护环境名称清单。在部署源目录执行下列命令，先检查语法再原子替换系统入口。
 
 ```bash
-POTATO_BIO_RUN_TMP="$(mktemp)"
-trap 'rm -f -- "$POTATO_BIO_RUN_TMP"' EXIT
-
-cat >"$POTATO_BIO_RUN_TMP" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-
-if [[ $# -lt 2 ]]; then
-  echo "Usage: potato-bio-run ENV COMMAND [ARG ...]" >&2
-  exit 2
-fi
-
-env_name="$1"
-shift
-if [[ ! "$env_name" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
-  echo "Invalid Potato bioinformatics environment: $env_name" >&2
-  exit 2
-fi
-
-current_root=/opt/potato-bio/current
-release_root=/opt/potato-bio/releases
-prefix="$current_root/$env_name"
-if [[ ! -L "$prefix" ]]; then
-  echo "Environment is not published: $prefix" >&2
-  exit 127
-fi
-
-if ! resolved_prefix="$(readlink -f -- "$prefix")"; then
-  echo "Environment target cannot be resolved: $prefix" >&2
-  exit 126
-fi
-case "$resolved_prefix" in
-  "$release_root"/*) ;;
-  *)
-    echo "Environment target is outside $release_root: $resolved_prefix" >&2
-    exit 126
-    ;;
-esac
-if [[ ! -d "$resolved_prefix/bin" ]]; then
-  echo "Environment has no bin directory: $resolved_prefix" >&2
-  exit 127
-fi
-
-export PATH="$resolved_prefix/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${TMPDIR:-/tmp}/potato-xdg-cache-${UID}}"
-export MPLCONFIGDIR="${MPLCONFIGDIR:-${TMPDIR:-/tmp}/potato-matplotlib-${UID}}"
-install -d -m 0700 "$XDG_CACHE_HOME" "$MPLCONFIGDIR"
-
-exec "$@"
-EOF
-
-bash -n "$POTATO_BIO_RUN_TMP"
-install -o root -g root -m 0755 \
-  "$POTATO_BIO_RUN_TMP" /usr/local/bin/potato-bio-run.new
+bash -n packaging/libexec/potato-bio-run
+install -o root -g root -m 0755 packaging/libexec/potato-bio-run /usr/local/bin/potato-bio-run.new
 mv -Tf /usr/local/bin/potato-bio-run.new /usr/local/bin/potato-bio-run
-rm -f -- "$POTATO_BIO_RUN_TMP"
-trap - EXIT
 ```
+
+网页任务中，启动器优先使用所选环境和网页共享工具。请为 Slurm 保留系统客户端，避免共享环境覆盖它们。
+安装和验收参考[网页任务共享命令](packaging/web-sandbox/README.md#网页任务共享命令)。
 
 只把无版本冲突、适合所有用户的稳定 CLI 暴露到 `/usr/local/bin`；不要暴露共享环境中的 `python`、`pip`、
 `R` 或 `Rscript`。同一命令在不同工作流中需要不同版本时，必须通过 `potato-bio-run` 选择环境。
@@ -592,22 +545,22 @@ usage/quota 数据，不存聊天正文，也不能与 `/var/lib/potato-agent/da
 
 ### 3. 安装 micromamba
 
-如果机器上还没有 `/opt/micromamba/bin/micromamba`，按下面方式安装。该安装只放置
+如果机器上还没有 `/opt/potato-bio/bin/micromamba`，按下面方式安装。该安装只放置
 micromamba 二进制和系统 profile 配置；实际 conda-style 环境默认创建到各 Linux 用户自己的
 `$HOME/.micromamba`。
 
 ```bash
-mkdir -p /opt/micromamba/bin
+install -d -o root -g root -m 0755 /opt/potato-bio/bin
 curl -L https://micro.mamba.pm/api/micromamba/linux-64/latest \
-  | tar -xvj -C /opt/micromamba/bin --strip-components=1 bin/micromamba
+  | tar -xvj -C /opt/potato-bio/bin --strip-components=1 bin/micromamba
 
-chown -R root:root /opt/micromamba
-chmod 0755 /opt/micromamba /opt/micromamba/bin
-chmod 0755 /opt/micromamba/bin/micromamba
+chown root:root /opt/potato-bio/bin/micromamba
+chmod 0755 /opt/potato-bio/bin/micromamba
+ln -sfn /opt/potato-bio/bin/micromamba /usr/local/bin/micromamba
 
 cat >/etc/profile.d/micromamba.sh <<'EOF'
 # micromamba setup - system-wide
-export PATH="/opt/micromamba/bin:$PATH"
+export PATH="/opt/potato-bio/bin:$PATH"
 export MAMBA_ROOT_PREFIX="$HOME/.micromamba"
 EOF
 
@@ -618,12 +571,12 @@ chmod 0644 /etc/profile.d/micromamba.sh
 验证：
 
 ```bash
-/opt/micromamba/bin/micromamba --version
+/opt/potato-bio/bin/micromamba --version
 su -s /bin/bash -c 'source /etc/profile.d/micromamba.sh && command -v micromamba && micromamba info | sed -n "1,30p"' potato-interface
 ```
 
 部署脚本、skill 或 Slurm 作业里不要假设登录 shell 一定已加载 profile。需要可靠调用时，直接使用
-`/opt/micromamba/bin/micromamba`，或者先执行：
+`/opt/potato-bio/bin/micromamba`，或者先执行：
 
 ```bash
 source /etc/profile.d/micromamba.sh
@@ -694,7 +647,7 @@ if [ ! -d /opt/crispr_design/crisporWebsite ]; then
 fi
 mkdir -p /opt/crispr_design/crisporWebsite/genomes
 
-/opt/micromamba/bin/micromamba create -y -p /opt/crispor_py39 \
+/opt/potato-bio/bin/micromamba create -y -p /opt/crispor_py39 \
   -c conda-forge -c bioconda \
   python=3.9 \
   bwa=0.7.19 \
@@ -721,7 +674,7 @@ curl -L \
   https://github.com/mckennalab/FlashFry/releases/download/1.15/FlashFry-assembly-1.15.jar
 ln -sf FlashFry-assembly-1.15.jar /opt/crispr_design/flashfry/FlashFry.jar
 
-/opt/micromamba/bin/micromamba create -y -p /opt/crispr_tools \
+/opt/potato-bio/bin/micromamba create -y -p /opt/crispr_tools \
   -c conda-forge -c bioconda \
   openjdk=11 \
   samtools=1.23.1 \
@@ -745,7 +698,7 @@ if [[ -z "${MPLCONFIGDIR:-}" ]]; then
   chmod 700 "$MPLCONFIGDIR" 2>/dev/null || true
 fi
 
-exec /opt/micromamba/bin/micromamba run -p "$ENV" python "$CRISPOR_DIR/crispor.py" "$@"
+exec /opt/potato-bio/bin/micromamba run -p "$ENV" python "$CRISPOR_DIR/crispor.py" "$@"
 EOF
 
 cat >/usr/local/bin/crispor-add-genome <<'EOF'
@@ -755,7 +708,7 @@ set -euo pipefail
 ENV=/opt/crispor_py39
 CRISPOR_DIR=/opt/crispr_design/crisporWebsite
 
-exec /opt/micromamba/bin/micromamba run -p "$ENV" python "$CRISPOR_DIR/tools/crisporAddGenome" --baseDir "$CRISPOR_DIR/genomes" "$@"
+exec /opt/potato-bio/bin/micromamba run -p "$ENV" python "$CRISPOR_DIR/tools/crisporAddGenome" --baseDir "$CRISPOR_DIR/genomes" "$@"
 EOF
 
 cat >/usr/local/bin/flashfry <<'EOF'
@@ -765,7 +718,7 @@ set -euo pipefail
 ENV=/opt/crispr_tools
 JAR=/opt/crispr_design/flashfry/FlashFry.jar
 
-exec /opt/micromamba/bin/micromamba run -p "$ENV" java -jar "$JAR" "$@"
+exec /opt/potato-bio/bin/micromamba run -p "$ENV" java -jar "$JAR" "$@"
 EOF
 
 ln -sf /opt/crispr_tools/bin/samtools /usr/local/bin/samtools
