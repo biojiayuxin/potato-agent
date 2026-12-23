@@ -1,0 +1,13 @@
+--- a/famdb_classes.py
++++ b/famdb_classes.py
+@@ -91,3 +91,9 @@
+         self.filename = filename
+-        self.file = h5py.File(filename, mode)
++        # Only the immutable, bundled Dfam data is shared without file locks.
++        # Recent HDF5 reads HDF5_USE_FILE_LOCKING before this constructor runs.
++        bundled = os.path.join(os.path.dirname(os.path.realpath(__file__)), "Libraries", "famdb")
++        if mode == "r" and os.path.dirname(os.path.realpath(filename)) == bundled:
++            self.file = h5py.File(filename, mode, locking=False)
++        else:
++            self.file = h5py.File(filename, mode)
+         self.mode = mode

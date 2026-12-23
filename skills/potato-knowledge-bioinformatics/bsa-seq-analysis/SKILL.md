@@ -33,6 +33,8 @@ description: 复用现成的 BSA-Seq Snakemake 模板开展混池测序分析。
 
 ### 运行前依赖检查
 
+用 `potato-bio-run find gatk bwa bcftools fastp Rscript` 查找服务器共享的生物信息软件环境。核对依赖后，将选中的名称导出为 `BIO_ENV`，预检与作业沿用同一选择。
+
 在确认运行环境时，不仅要检查可执行程序，还要检查脚本实际依赖的 R 包。
 
 #### 必须检查的可执行程序
@@ -55,7 +57,7 @@ description: 复用现成的 BSA-Seq Snakemake 模板开展混池测序分析。
 - `tidyr`
 
 ```bash
-potato-bio-run bsa-seq Rscript -e "library(ggplot2); library(gridExtra); library(tidyr); library(grid)"
+potato-bio-run "$BIO_ENV" Rscript -e "library(ggplot2); library(gridExtra); library(tidyr); library(grid)"
 ```
 
 若 Rscript 存在但缺少必需 R 包，不应直接开跑，应先向用户说明缺失包，并提出安装方案。
@@ -101,7 +103,7 @@ grep '^>' {genome_fa} | head -1
 - 默认优先复用模板，不重写 `Snakefile`。
 - 不要擅自修改 `scripts/` 中脚本逻辑。
 - 对能自动推断的参数，先自动推断，不要直接打扰用户。
-- 预检和作业统一使用共享环境 `bsa-seq`。
+- 在批处理脚本中确认 `BIO_ENV` 已传入。
 - 不要在未确认参数前直接运行。
 - 不要在未获许可前直接运行 Snakemake。
 - 若用户明确要求修改流程，再改 `Snakefile` 或脚本。
@@ -131,7 +133,7 @@ grep '^>' {genome_fa} | head -1
 在任务目录执行干跑：
 
 ```bash
-potato-bio-run bsa-seq snakemake -s Snakefile -n --cores 1
+potato-bio-run "$BIO_ENV" snakemake -s Snakefile -n --cores 1
 ```
 
 用 `slurm-for-long-running-tasks` 提交批处理脚本，指定任务目录和线程数：
@@ -140,7 +142,7 @@ potato-bio-run bsa-seq snakemake -s Snakefile -n --cores 1
 #!/usr/bin/env bash
 set -euo pipefail
 export XDG_CACHE_HOME="$PWD/.cache"
-exec potato-bio-run bsa-seq snakemake -s Snakefile --cores "$SLURM_CPUS_PER_TASK"
+exec potato-bio-run "$BIO_ENV" snakemake -s Snakefile --cores "$SLURM_CPUS_PER_TASK"
 ```
 
 提交后报告作业 ID 和日志路径。

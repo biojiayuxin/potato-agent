@@ -66,19 +66,21 @@ contrasts: [["early", "baseline"], ["late", "early"]]
 
 ## 3. 运行和验收
 
-按实际起点检查依赖。以下命令适用于完整分析，已有计数时只需 Snakemake、R 和相应 R 包。
+用 `potato-bio-run find hisat2 stringtie Rscript` 查找服务器共享的生物信息软件环境。核对依赖后，将选中的名称导出为 `BIO_ENV`，预检与作业沿用同一选择。
+
+按实际起点检查依赖。以下命令适用于完整分析，已有计数时只需 Snakemake、R 和相应 R 包，可用 `potato-bio-run find Rscript` 筛选。
 
 ```bash
-potato-bio-run rnaseq which fastp hisat2 hisat2-build samtools stringtie snakemake python3 Rscript
-potato-bio-run rnaseq Rscript -e 'stopifnot(requireNamespace("DESeq2"),requireNamespace("ggplot2"))'
-potato-bio-run rnaseq snakemake --cores 1 -np
+potato-bio-run "$BIO_ENV" which fastp hisat2 hisat2-build samtools stringtie snakemake python3 Rscript
+potato-bio-run "$BIO_ENV" Rscript -e 'stopifnot(requireNamespace("DESeq2"),requireNamespace("ggplot2"))'
+potato-bio-run "$BIO_ENV" snakemake --cores 1 -np
 ```
 
 核对计划中的样本、输入、方向和规则。原始数据全流程应包含各样本的 `stringtie_quant`、一次 `prep_count_matrix` 和一次联合拟合。已完成步骤可以由 Snakemake 跳过。修复干跑错误后，通过 `slurm-for-long-running-tasks` 将长任务提交到工作目录。按数据量和资源选择线程和内存，配置中的 `threads` 限制单个规则的线程数。批处理脚本可用以下命令。
 
 ```bash
 set -euo pipefail
-exec potato-bio-run rnaseq snakemake --cores "$SLURM_CPUS_PER_TASK" --rerun-incomplete --printshellcmds >pipeline.log 2>&1
+exec potato-bio-run "$BIO_ENV" snakemake --cores "$SLURM_CPUS_PER_TASK" --rerun-incomplete --printshellcmds >pipeline.log 2>&1
 ```
 
 - 监测主日志和 `logs/` 下的步骤日志。队列离队后核实最终状态、文件和数据。需要重跑时复用同一配置和目录。只有确认同目录无活跃流程时才处理残留锁。

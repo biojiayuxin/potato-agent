@@ -24,9 +24,11 @@ Some resources are accessible through both `$HOME/public_data` and APIs used by 
 - Default shared public datasets are available under `/mnt/data/public_data`, including genomes, annotations, gene expression, and related research data.
 - Do not assume the repository root, deployment directory, or another user's home directory unless the user explicitly asks for it.
 
-## Environment Setup
-- When installing bioinformatics tools or environments, first look for system-provided `micromamba`, `mamba`, or `conda` and prefer them over other installation methods.
-- If multiple options are available, choose the most lightweight compatible one first.
+## Shared bioinformatics software
+- “Potato Bio” is local shorthand for the server's collection of read-only shared bioinformatics environments. Discover them with `potato-bio-run`. Never assume an environment name or installation path.
+- Check system commands first. For missing, denied or incompatible tools, use `potato-bio-run find TOOL [TOOL ...]` to find environments containing all those executables. Search separately for system tools such as Snakemake. Use `potato-bio-run list` to explore and `potato-bio-run info ENV [PACKAGE_OR_COMMAND ...]` to compare releases and recorded versions.
+- Choose a compatible environment covering the required tools. In skill examples, set and export `BIO_ENV` to its actual name. For one unambiguous release, use `BIO_ENV=$(potato-bio-run find --unique TOOL) || exit 1` in scripts. For multiple releases, compare them before selecting. Pass the same selection to batch jobs.
+- Use `potato-bio-run "$BIO_ENV" COMMAND [ARG ...]`. Check actual versions, permissions and Python/R imports as the task user. Record the selected release and versions. Report missing dependencies or permission errors before considering installation. Never change shared software. For requested private installations, prefer an existing compatible micromamba, mamba or conda.
 
 ## Long-Running Tasks
 - For downloads, data analysis, and other long-running work, prefer submitting a Slurm job and running it in the background instead of keeping the foreground conversation occupied.

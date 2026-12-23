@@ -47,7 +47,9 @@ Only run the workflow after the user has explicitly approved these settings.
 
 ### 1. Use the shared environment
 
-Save the workflow as `run_syri.sh` and launch it with `potato-bio-run syri-plotsr bash run_syri.sh`.
+Use `potato-bio-run find syri plotsr nucmer delta-filter show-coords` to discover shared bioinformatics environments on this server. Verify the dependencies and export the selected name as `BIO_ENV` for checks and jobs.
+
+Save the workflow as `run_syri.sh` and launch it with `potato-bio-run "$BIO_ENV" bash run_syri.sh`.
 
 ### 2. Always provide a complete pipeline
 When the user asks for this workflow, prefer to generate **one complete end-to-end runnable workflow**, not isolated single commands unless the user explicitly asks for only one step.
@@ -118,7 +120,7 @@ Optional but often useful later:
 
 ## Recommended full workflow script
 
-Save as `run_syri.sh` and execute with `potato-bio-run syri-plotsr bash run_syri.sh`.
+Save as `run_syri.sh` and execute with `potato-bio-run "$BIO_ENV" bash run_syri.sh`.
 
 ```bash
 #!/usr/bin/env bash
@@ -328,7 +330,7 @@ But when the user asks for a workflow, **prefer generating the master script too
 
 ## Example using the observed DM8.1 / DM8.2 naming
 
-Run with `potato-bio-run syri-plotsr bash run_syri.sh`.
+Run with `potato-bio-run "$BIO_ENV" bash run_syri.sh`.
 
 ```bash
 #!/usr/bin/env bash
@@ -389,7 +391,7 @@ ls -lh ${PREFIX}.syri.out ${PREFIX}.plotsr.pdf
 
 ## Common pitfalls
 
-Check tool locations with `potato-bio-run syri-plotsr which nucmer delta-filter show-coords syri plotsr`.
+Check tool locations with `potato-bio-run "$BIO_ENV" which nucmer delta-filter show-coords syri plotsr`.
 
 ### 2. pandas/numpy too new
 If Syri throws:

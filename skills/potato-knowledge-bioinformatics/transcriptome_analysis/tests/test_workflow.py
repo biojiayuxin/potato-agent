@@ -92,17 +92,20 @@ class TestDesign(Workdir):
             rnaseq.design(dict(config, covariates=["missing"]), rows)
 
 
-@unittest.skipUnless(shutil.which("potato-bio-run"), "requires the shared rnaseq environment")
+@unittest.skipUnless(shutil.which("potato-bio-run"), "requires shared software discovery")
 class TestWorkflow(Workdir):
     def setUp(self):
         super().setUp()
+        self.bio_env = os.environ.get("BIO_ENV") or subprocess.check_output(
+            ["potato-bio-run", "find", "--unique", "hisat2", "stringtie", "Rscript"], text=True
+        ).strip()
         rnaseq.initialize(self.root)
         self.out = self.root / "03-deseq2"
 
     def run_pipeline(self, config, dry=False, *, targets=(), expected_error=None):
         # JSON is a YAML subset and preserves numeric-looking labels.
         (self.root / "config.yaml").write_text(json.dumps(config))
-        cmd = ["potato-bio-run", "rnaseq", "snakemake", "--cores", "2", "--show-failed-logs"]
+        cmd = ["potato-bio-run", self.bio_env, "snakemake", "--cores", "2", "--show-failed-logs"]
         if dry:
             cmd.extend(["-n", "-p"])
         cmd.extend(targets)
@@ -250,7 +253,7 @@ class TestWorkflow(Workdir):
             ("id,01,02,03,04\ng,0.1,2,3,4", "integer counts"),
         ]:
             (self.root / "counts.csv").write_text(values + "\n")
-            proc = subprocess.run(["potato-bio-run", "rnaseq", "Rscript", "run_deseq2.R", "counts.csv",
+            proc = subprocess.run(["potato-bio-run", self.bio_env, "Rscript", "run_deseq2.R", "counts.csv",
                                    "groups.txt", "contrasts.tsv", "0.05", "1", "10", "0"],
                                   cwd=self.root, capture_output=True, text=True, timeout=30)
             self.assertNotEqual(proc.returncode, 0)

@@ -25,22 +25,7 @@ description: "HiFi + Hi-C 数据的 hifiasm 分型基因组组装执行方案；
    - 记录单倍型基因组大小。
    - 记录杂合率。
    - k-mer coverage 只能作为参考，不要无脑填入 `--hom-cov`。
-4. 检查工具环境：
-   ```bash
-   command -v hifiasm || true
-   command -v seqkit || true
-   /opt/potato-bio/bin/micromamba --version 2>/dev/null || true
-   ```
-   本服务器即使 PATH 中没有 micromamba，通常也有 `/opt/potato-bio/bin/micromamba`。
-   如果既有脚本显式写了 `ENV=/path/to/workdir/envs/hifiasm` 并 `export PATH="${ENV}/bin:${PATH}"`，必须按脚本同样的 PATH 验证，而不是只看当前 shell：
-   ```bash
-   ENV=/path/to/workdir/envs/hifiasm
-   test -d "${ENV}" || echo "MISSING_ENV: ${ENV}"
-   PATH="${ENV}/bin:${PATH}" command -v hifiasm || true
-   PATH="${ENV}/bin:${PATH}" command -v seqkit || true
-   PATH="${ENV}/bin:${PATH}" command -v gfatools || true
-   ```
-   若该环境目录不存在或缺少 `hifiasm`，即使历史结果文件存在，重跑脚本也会立即失败；先创建/修复环境再提交。
+4. 用 `potato-bio-run find hifiasm seqkit gfatools` 查找服务器共享的生物信息软件环境，核对版本后将环境名导出为 `BIO_ENV`。旧脚本如改写 PATH，先确认它实际执行的程序。
 5. 不复制大 FASTQ，优先在工作目录建立软链接；检查时要同时确认软链接目标、非空、FASTQ 前几条可 gzip 读取且四行格式正确。对 Hi-C paired-end，抽查 R1/R2 前几条 read ID 去掉 `/1`、`/2` 后是否一致；这只能证明开头配对正常，不等同于全文件完整性校验。若要严格确认大 `*.gz` 完整性，不要在前台长时间跑 `gzip -t`；写成 Slurm 后台校验任务，并优先查找同目录的 md5/checksum 文件。
    ```bash
    mkdir -p data hifiasm_out logs scripts qc
@@ -48,16 +33,7 @@ description: "HiFi + Hi-C 数据的 hifiasm 分型基因组组装执行方案；
    ln -sf /abs/path/to/hic_R1.fq.gz data/sample_HiC_R1.fq.gz
    ln -sf /abs/path/to/hic_R2.fq.gz data/sample_HiC_R2.fq.gz
    ```
-6. 若缺少软件，优先安装到用户/共享 micromamba 环境目录，**不要默认装到项目工作目录**，避免项目目录膨胀和后续混淆。先确认用户指定的环境位置；若无特别指定，可使用 `$HOME/.micromamba/envs/hifiasm` 这类 micromamba envs 目录：
-   ```bash
-   MAMBA=/opt/potato-bio/bin/micromamba
-   ROOT="${MAMBA_ROOT_PREFIX:-$HOME/.micromamba}"
-   ENV=${ROOT}/envs/hifiasm
-   MAMBA_ROOT_PREFIX="${ROOT}" ${MAMBA} create -y -p "${ENV}" \
-     -c bioconda -c conda-forge hifiasm seqkit gfatools
-   export PATH="${ENV}/bin:${PATH}"
-   ```
-   若既有脚本写死了项目目录环境（如 `WORKDIR/envs/hifiasm`），应先改脚本和方案中的 `ENV`，再安装/验证；不要为了匹配旧脚本而把新环境建到项目目录。
+6. 依赖缺失时先报告，避免重复安装。用 `potato-bio-run "$BIO_ENV" bash 脚本路径` 启动下方脚本，批处理作业也沿用同一环境。
 
 ## 推荐 hifiasm 脚本模板
 
@@ -68,9 +44,6 @@ description: "HiFi + Hi-C 数据的 hifiasm 分型基因组组装执行方案；
 set -euo pipefail
 
 WORKDIR=/path/to/workdir
-ENV="${HIFIASM_ENV:-$HOME/.micromamba/envs/hifiasm}"  # 或用户指定的 micromamba envs 目录
-export PATH="${ENV}/bin:${PATH}"
-
 cd "${WORKDIR}"
 mkdir -p data hifiasm_out logs qc
 
@@ -85,7 +58,7 @@ LOGDIR="logs"
 PREFIX="${OUTDIR}/${SAMPLE}.hifiasm"
 
 if ! command -v hifiasm >/dev/null 2>&1; then
-  echo "ERROR: hifiasm not found in PATH. Expected env: ${ENV}" >&2
+  echo "ERROR: hifiasm not found in PATH." >&2
   exit 1
 fi
 
@@ -140,7 +113,7 @@ fi
 6. 从已有调参脚本派生新 `--hom-cov` 对照（如 `homcov51` → `homcov26`）时，必须系统性替换：脚本名、`PREFIX`、`LOG`、`STATS`、echo 中的命令展示、Slurm job name/stdout/stderr；不要只改 hifiasm 命令本体。若复用缓存，只链接标准基线前缀的 `ec.bin`、`ovlp.*.bin`、`hic.*.bin`，不要把其它调参前缀（如 `s045.*`）的缓存也混入，除非用户明确要求。
 7. 只写方案时，也应同时落地 Markdown 方案和可运行脚本，并验证：`bash -n script.sh` 与 Slurm wrapper `--print-only`。
 
-示例细节见 `references/hifiasm-l0-rerun-note.md`。`--hom-cov` 调参重跑时的 micromamba 环境位置、提交前复核、按用户指定 40G/80 CPU 提交及低于历史 Peak RSS 的风险提示，见 `references/hifiasm-homcov26-micromamba-slurm-note.md`。同一数据只调整 `--hom-cov` 并希望复用前一轮 bin 缓存时，优先用 `cp --reflink=auto -p` 将旧前缀 bin 准备为新前缀，避免软链接导致源缓存被 hifiasm 更新；若提交后 hifiasm 主日志暂时不存在/为 0，但 stdout 停在 `copy/reflink cache` 且 `cp --reflink` 进程或目标 bin 文件大小在增长，这是缓存准备阶段，不是没跑起来；诊断步骤见 `references/hifiasm-homcov53-bin-reuse-note.md`。
+示例细节见 `references/hifiasm-l0-rerun-note.md`。`--hom-cov` 调参重跑时的 共享环境选择、提交前复核、按用户指定 40G/80 CPU 提交及低于历史 Peak RSS 的风险提示，见 `references/hifiasm-homcov26-micromamba-slurm-note.md`。同一数据只调整 `--hom-cov` 并希望复用前一轮 bin 缓存时，优先用 `cp --reflink=auto -p` 将旧前缀 bin 准备为新前缀，避免软链接导致源缓存被 hifiasm 更新；若提交后 hifiasm 主日志暂时不存在/为 0，但 stdout 停在 `copy/reflink cache` 且 `cp --reflink` 进程或目标 bin 文件大小在增长，这是缓存准备阶段，不是没跑起来；诊断步骤见 `references/hifiasm-homcov53-bin-reuse-note.md`。
 
 ## 失败诊断与 SIGKILL 注意事项
 
@@ -204,6 +177,6 @@ bash "${SLURM_SKILL_DIR}/scripts/submit-job.sh" \
 ## 注意事项
 
 - 大 FASTQ 不要复制，除非用户明确要求；用软链接更安全。
-- 软件环境不要默认放进项目目录；优先放到用户/共享 micromamba envs 目录（如 `$HOME/.micromamba/envs/hifiasm`），并同步更新运行脚本和方案中的 `ENV`。
+- 记录实际使用的共享环境与版本，重跑前复核依赖。
 - 不要把 Slurm 脚本中的内存写超过当前集群上限。
 - 如果只写执行方案，可同时保存 Markdown 方案和可运行 shell 脚本，并用 `bash -n` 验证脚本语法、用 submit wrapper `--print-only` 验证提交命令。

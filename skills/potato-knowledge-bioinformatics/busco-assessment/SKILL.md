@@ -35,17 +35,17 @@ Use this skill when the user asks to:
 
 ## Environment Setup
 
-Use the shared `busco` environment.
+Use `potato-bio-run find busco hmmsearch miniprot` to discover shared bioinformatics environments on this server. Verify the dependencies and export the selected name as `BIO_ENV` for checks and jobs.
 
 ## Post-Install Verification
 
 Run real command checks before claiming the environment is ready. Example:
 
 ```bash
-potato-bio-run busco busco --version
+potato-bio-run "$BIO_ENV" busco --version
 TMPDIR="${TMPDIR:-/tmp}"
-potato-bio-run busco busco --help >"$TMPDIR/busco_help_check.txt"
-potato-bio-run busco python - <<'PY'
+potato-bio-run "$BIO_ENV" busco --help >"$TMPDIR/busco_help_check.txt"
+potato-bio-run "$BIO_ENV" python - <<'PY'
 import shutil, subprocess
 cmds = ['busco','hmmsearch','augustus','blastp','tblastn','makeblastdb','metaeuk','miniprot','prodigal']
 missing = []
@@ -127,7 +127,7 @@ THREADS=16
 SAMPLE="sample.genome.busco"
 
 mkdir -p "$OUTDIR"
-potato-bio-run busco busco \
+potato-bio-run "$BIO_ENV" busco \
   -i "$INPUT_FASTA" \
   -o "$SAMPLE" \
   -m genome \
@@ -150,7 +150,7 @@ THREADS=16
 SAMPLE="sample.protein.busco"
 
 mkdir -p "$OUTDIR"
-potato-bio-run busco busco \
+potato-bio-run "$BIO_ENV" busco \
   -i "$INPUT_FASTA" \
   -o "$SAMPLE" \
   -m proteins \

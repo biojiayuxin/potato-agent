@@ -20,15 +20,15 @@ enzyme:
   motif: "GATC"
 
 juicer:
-  script: "/opt/potato-bio/current/juicer-3ddna/bin/juicer-cpu"
-  restriction_script: "/opt/potato-bio/current/juicer-3ddna/bin/generate_site_positions.py"
+  script: ""
+  restriction_script: ""
   threads: 24
   assembly_mode: true
   extra_args: []
 
 three_d_dna:
   enabled: true
-  script: "/opt/potato-bio/current/juicer-3ddna/bin/run-3d-dna"
+  script: ""
   mode: "haploid"
   input_size: 15000
   rounds: 0

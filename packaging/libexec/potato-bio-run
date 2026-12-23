@@ -1,42 +1,143 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
-
-if [[ $# -lt 2 ]]; then
-  echo "Usage: potato-bio-run ENV COMMAND [ARG ...]" >&2
-  exit 2
-fi
-
-env_name="$1"
-shift
-if [[ ! "$env_name" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
-  echo "Invalid Potato bioinformatics environment: $env_name" >&2
-  exit 2
-fi
 
 bio=/opt/potato-bio
 current_root=$bio/current
 release_root=$bio/releases
-prefix="$current_root/$env_name"
-if [[ ! -L "$prefix" ]]; then
-  echo "Environment is not published: $prefix" >&2
-  exit 127
-fi
 
-if ! resolved_prefix="$(readlink -f -- "$prefix")"; then
-  echo "Environment target cannot be resolved: $prefix" >&2
-  exit 126
-fi
-case "$resolved_prefix" in
-  "$release_root"/*) ;;
-  *)
-    echo "Environment target is outside $release_root: $resolved_prefix" >&2
-    exit 126
-    ;;
+usage() {
+  /usr/bin/cat <<'HELP'
+potato-bio-run list
+potato-bio-run find [--unique] COMMAND [COMMAND ...]
+potato-bio-run info ENV [PACKAGE_OR_COMMAND ...]
+potato-bio-run [--] ENV COMMAND [ARG ...]
+find checks executables in the same published bin directory. It prints one
+name per line. --unique accepts aliases of one release, and fails on ambiguity.
+info reads package metadata without running the tools. Verify versions and
+imports in the selected environment before starting a job.
+HELP
+}
+
+# Use the same validation for discovery and execution. Only root publishes here.
+resolve_environment() {
+  local name=$1 prefix="$current_root/$1" resolved
+  if [[ ! "$name" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
+    echo "Invalid environment name: $name" >&2
+    return 2
+  fi
+  if [[ ! -L "$prefix" ]]; then
+    echo "Environment is not published: $prefix" >&2
+    return 127
+  fi
+  if ! resolved=$(/usr/bin/readlink -e -- "$prefix") ||
+     [[ "$resolved" != "$release_root"/* || ! -d "$resolved/bin" || -L "$resolved/bin" || ! -x "$resolved/bin" ]]; then
+    echo "Invalid release for $name" >&2
+    return 126
+  fi
+  # A release must never replace the native scheduler clients.
+  local client
+  for client in sbatch srun; do
+    if [[ -x "$resolved/bin/$client" && ! "$resolved/bin/$client" -ef "/usr/bin/$client" ]]; then
+      echo "Release $name shadows system $client" >&2
+      return 126
+    fi
+  done
+  printf '%s\n' "$resolved"
+}
+
+discover() {
+  local mode=$1 unique=false path name prefix tool
+  local -a matches=()
+  local -A releases=()
+  shift
+  if [[ $mode == find && ${1:-} == --unique ]]; then
+    unique=true
+    shift
+  fi
+  if [[ $mode == find && $# == 0 || $mode == list && $# != 0 ]]; then
+    usage >&2
+    return 2
+  fi
+  for tool in "$@"; do
+    if [[ ! $tool =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.+-]*$ ]]; then
+      echo "Expected a command name: $tool" >&2
+      return 2
+    fi
+  done
+  for path in "$current_root"/*; do
+    [[ -L "$path" ]] || continue
+    name=${path##*/}
+    prefix=$(resolve_environment "$name") || continue
+    for tool in "$@"; do
+      [[ -f "$prefix/bin/$tool" && -x "$prefix/bin/$tool" ]] || continue 2
+    done
+    matches+=("$name")
+    releases["$prefix"]=1
+  done
+  if (( ${#matches[@]} == 0 )); then
+    echo "No published environment matches: $*" >&2
+    return 1
+  fi
+  if [[ $unique == true ]]; then
+    if (( ${#releases[@]} > 1 )); then
+      echo "Multiple releases match. Compare with potato-bio-run info: ${matches[*]}" >&2
+      return 3
+    fi
+    printf '%s\n' "${matches[0]}"
+  else
+    printf '%s\n' "${matches[@]}"
+  fi
+}
+
+show_info() {
+  local prefix
+  prefix=$(resolve_environment "$1") || return $?
+  /usr/bin/python3 -IS - "$prefix" "$@" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+filters = set(sys.argv[3:])
+print("environment", sys.argv[2], sep="\t")
+print("release", root, sep="\t")
+commands = {p.name for p in (root / "bin").iterdir() if p.is_file() and os.access(p, os.X_OK)}
+found = set()
+for record in sorted((root / "conda-meta").glob("*.json")):
+    try:
+        data = json.loads(record.read_bytes())
+        name, version = data["name"], data["version"]
+        provided = {f[4:] for f in data.get("files", []) if f.startswith("bin/")} & commands
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        print(f"Unreadable package record: {record.name}", file=sys.stderr)
+        continue
+    matched = {name} | provided
+    if not filters or filters & matched:
+        print("package", name, version, sep="\t")
+        found.update(matched)
+for command in sorted(commands if not filters else commands & filters):
+    print("command", command, sep="\t")
+    found.add(command)
+if filters - found:
+    print("No record or executable for", *sorted(filters - found), file=sys.stderr)
+    sys.exit(1)
+PY
+}
+
+case "${1:-}" in
+  --help|-h) usage; exit 0 ;;
+  list|find) discover "$@"; exit ;;
+  info)
+    shift
+    if (( $# == 0 )); then usage >&2; exit 2; fi
+    show_info "$@"
+    exit ;;
+  --) shift ;;
 esac
-if [[ ! -d "$resolved_prefix/bin" ]]; then
-  echo "Environment has no bin directory: $resolved_prefix" >&2
-  exit 127
-fi
+if (( $# < 2 )); then usage >&2; exit 2; fi
+resolved_prefix=$(resolve_environment "$1")
+shift
 
 # SPANK also applies this label to jobs that have no login-shell environment.
 system_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

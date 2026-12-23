@@ -35,7 +35,7 @@ Edit `config.yaml`.
 
 ## Dependencies
 
-Use the shared `juicer-3ddna` environment. Check its commands with `potato-bio-run juicer-3ddna which juicer-cpu run-3d-dna generate_site_positions.py bwa samtools`.
+Use `potato-bio-run find generate_site_positions.py bwa samtools` to discover shared bioinformatics environments. Check the Juicer and 3D-DNA entry points below, then export the selected name as `BIO_ENV`. Leave script overrides empty for PATH lookup.
 
 ## Configuration
 
@@ -52,8 +52,8 @@ Software paths may be set in `config.yaml`, resolved from supported environment 
 ## Run
 
 ```bash
-potato-bio-run juicer-3ddna snakemake -n -s Snakefile --configfile config.yaml --cores 1 --printshellcmds
-potato-bio-run juicer-3ddna snakemake -s Snakefile --configfile config.yaml --cores 24 --printshellcmds --rerun-incomplete
+potato-bio-run "$BIO_ENV" snakemake -n -s Snakefile --configfile config.yaml --cores 1 --printshellcmds
+potato-bio-run "$BIO_ENV" snakemake -s Snakefile --configfile config.yaml --cores 24 --printshellcmds --rerun-incomplete
 ```
 
 Long jobs: submit the same command through Slurm.
@@ -100,9 +100,9 @@ Clean only the failed sample directory.
 snakemake -n -s Snakefile --configfile config.yaml passes
 config.yaml paths edited
 FASTA/R1/R2 non-empty
-juicer-cpu exists
+juicer-cpu, juicer_final.sh or juicer.sh exists
 generate_site_positions.py exists
-run-3d-dna exists
+run-3d-dna or run-asm-pipeline.sh exists
 merged_nodups.txt non-empty
 <sample>_HiC.fasta non-empty
 <sample>_HiC.assembly non-empty

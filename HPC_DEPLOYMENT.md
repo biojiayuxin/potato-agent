@@ -381,6 +381,25 @@ install -o root -g root -m 0755 packaging/libexec/potato-bio-run /usr/local/bin/
 mv -Tf /usr/local/bin/potato-bio-run.new /usr/local/bin/potato-bio-run
 ```
 
+#### 查找共享软件
+
+“Potato Bio” 是本站对服务器共享生物信息软件环境集合的简称。每个已发布的名称对应一个只读环境，多个名称可以指向同一个发布版本。技能只声明需要的命令和依赖。通用选择规则见 `soul_settings/SOUL.md`。
+
+```bash
+potato-bio-run list
+potato-bio-run find samtools
+potato-bio-run find diamond lastdb lastal
+# 只有所有候选指向同一发布目录时才自动选择
+BIO_ENV=$(potato-bio-run find --unique mfeprimer python) || exit $?
+export BIO_ENV
+potato-bio-run info "$BIO_ENV" python
+potato-bio-run "$BIO_ENV" python --version
+```
+
+`list` 和 `find` 每行输出一个已发布的名称。`find` 要求所有命令在同一环境的 bin 中可执行，系统命令另行检查。查询无匹配时退出码为 1，参数错误为 2，`--unique` 有不同发布目录时为 3。遇到多个版本时用 `info ENV [包名或命令名 ...]` 比较，按实际需求选择后导出 `BIO_ENV`。作业脚本显式传递选定的名称并复核版本。`info` 只读安装记录和命令清单，外部安装的程序可能没有版本记录。以普通任务账号验证真实启动、依赖导入和权限。
+
+新增名称避免使用 `list`、`find` 和 `info`。已有同名环境可用 `potato-bio-run -- ENV COMMAND` 访问。部署顺序为启动器、SOUL 模板、技能及用户副本。更新前备份，保留用户定制，使用新会话验证。
+
 网页任务中，启动器优先使用所选环境和网页共享工具。请为 Slurm 保留系统客户端，避免共享环境覆盖它们。
 安装和验收参考[网页任务共享命令](packaging/web-sandbox/README.md#网页任务共享命令)。
 
@@ -621,142 +640,57 @@ sudo -u potato-interface /usr/bin/python3 -c "import numpy, pandas, matplotlib, 
 如果分析脚本在没有可写 home 的 service 用户下使用 Matplotlib，需要给该进程设置可写的
 `MPLCONFIGDIR`。普通 Hermes Linux 用户有自己的 home 目录，通常不需要额外设置。
 
-### 5. 安装 sgRNA Design 共享依赖
+### 5. 发布共享命令与独立软件包
 
-`skills/potato-knowledge-bioinformatics/sgrna-design` 默认调用系统 PATH 中的
-`crispor`、`crispor-add-genome`、`flashfry` 和 `samtools`。这些工具必须作为共享依赖安装到
-`/opt` 和 `/usr/local/bin`，不要让每个 Hermes Linux 用户在自己的 home 下重复安装。
+系统命令和 `potato-bio-run` 统一使用上文的只读发布目录。下面是本站部署映射，供管理员维护入口使用。技能按所需命令查询，不依赖这些环境名称。
 
-约定路径：
+| 命令 | 发布目录或来源 |
+| --- | --- |
+| `samtools` | `current/bio-core/bin` |
+| `faToTwoBit`、`twoBitInfo` | `current/assembly/bin` |
+| `crispor`、`crispor-add-genome`、`twoBitToFa` | `current/crispor/bin` |
+| `flashfry` | `current/crispr-tools/bin` |
+| `interproscan`、`interproscan.sh` | `current/interproscan/bin` |
+| `BuildDatabase`、`RepeatModeler`、`RepeatMasker`、`famdb.py` | `current/softmask/bin`，按命令发现后通过 `potato-bio-run` 调用 |
 
-```text
-CRISPOR source: /opt/crispr_design/crisporWebsite
-CRISPOR env:    /opt/crispor_py39
-FlashFry jar:   /opt/crispr_design/flashfry/FlashFry.jar
-tool env:       /opt/crispr_tools
-global PATH:    /usr/local/bin
-```
+#### 版本和安装布局
 
-安装 CRISPOR 源码和 Python 3.9 环境。这里固定 `scikit-learn==1.0.2`，用于兼容 CRISPOR
-自带的 Azimuth/Doench 模型 pickle；`rs3` 用于 Rule Set 3 评分：
+在发布新环境前，将 [共享工具启动脚本](packaging/potato-bio/bin/) 中的 `crispor` 和 `crispor-add-genome` 安装到 CRISPOR release 的 `bin/`，将 `flashfry` 和 `interproscan` 分别安装到各自 release 的 `bin/`。脚本由 root 所有，权限为 0755。在 InterProScan 的同一目录下将 `interproscan.sh` 链接到 `interproscan`。全局命令通过下文的稳定入口引用这些启动脚本。
 
-```bash
-mkdir -p /opt/crispr_design
-if [ ! -d /opt/crispr_design/crisporWebsite ]; then
-  git clone https://github.com/maximilianh/crisporWebsite.git /opt/crispr_design/crisporWebsite
-fi
-mkdir -p /opt/crispr_design/crisporWebsite/genomes
+- 使用版本化 release 的最终路径重建带解释器的环境。迁移时从旧环境导出带 SHA-256 的显式包清单，核对包归档，执行 dry-run 和独立复制安装。核对新环境导出的清单与旧版一致。旧环境有硬链接时不可在原目录递归更改文件权限。
+- 在 `/opt/potato-bio/manifests` 保留每个 release 的包清单、非 Conda 软件版本和校验值。本站 CRISPOR 5.2 使用 [crisporWebsite](https://github.com/maximilianh/crisporWebsite) 及站点补丁，源码位于对应 release 的 `share/crisporWebsite`，环境使用 Python 3.9。保留原补丁，发布时排除 Git 元数据和缓存。共享 genomes 目录只读，用户数据写入自己的工作区。
+- [FlashFry 1.15](https://github.com/mckennalab/FlashFry/releases/tag/1.15) 的 JAR 位于其 release 的 `share/flashfry`。应用启动脚本用 `readlink -e "$0"` 定位真实 release，使用该目录中的解释器和依赖，临时缓存放在各用户私有目录。避免在入口中固定旧安装路径。
+- InterProScan 5.74-105.0 的程序文件放入对应 release 的 `share/interproscan`。保留外部只读数据库及其链接。启动器只在子进程的 PATH 前置该 release 的 `libexec`，其中 `java` 指向经验证的共享 Java 11。移除或升级 JDK 所在的 release 前先核查此链接。
 
-/opt/potato-bio/bin/micromamba create -y -p /opt/crispor_py39 \
-  -c conda-forge -c bioconda \
-  python=3.9 \
-  bwa=0.7.19 \
-  biopython=1.85 \
-  numpy=1.26.4 \
-  scipy=1.13.1 \
-  pandas=2.3.1 \
-  matplotlib=3.9.4 \
-  scikit-learn=1.0.2 \
-  rs3=0.0.18 \
-  pytabix=0.1 \
-  twobitreader=3.1.7 \
-  lmdbm=0.0.6 \
-  xlwt=1.3.0
-```
+#### Genome Softmask 共享环境
 
-安装 FlashFry、Java 和 `samtools`。FlashFry 官方 quickstart 使用
-`FlashFry-assembly-1.15.jar`：
+按上文的发布流程安装 `repeatmodeler=2.0.9` 和 `repeatmasker=4.2.6`。两个模板直接使用共享环境中的 RMBlast。[部署文件](packaging/potato-bio/softmask/) 包含只读补丁和建索引脚本。维护时一并保留 `/opt/potato-bio/manifests/softmask-<release>.*` 中的显式包清单、补丁、建索引脚本和数据校验值。
+
+1. 从 [Dfam 4.0](https://www.dfam.org/releases/Dfam_4.0/families/FamDB/) 下载 `dfam40.0.h5.gz` 与 `dfam40.curated.consensus.0.h5.gz`，核对官方校验文件后解压到 release 的 `share/famdb-3.0.0/Libraries/famdb/`。当前流程使用自建库和人工整理的共识序列，不包含未整理分区或 HMM。
+2. 在 `share/famdb-3.0.0` 下用 `patch -p1` 应用 `famdb-readonly.patch`。该补丁只为随 release 发布的只读数据设置 `h5py.File(..., locking=False)`。保持系统和用户数据的文件锁策略不变。
+3. 在独立空目录内以非特权账号用 Bash 运行 `build-index.sh`，将 release 的 `bin` 放在 PATH 首位，标准输出保存为 tar 文件。检查归档后把两组索引安装到 `share/RepeatModeler/Libraries/`，与数据一起设为 root 所有、普通用户只读。升级软件或数据时重新构建并核验索引。
+4. 在受限 Slurm 作业中用小型人工输入依次验证两个技能模板。确认分类日志读取了 18,011 条蛋白和 30,659 条共识序列，分类库有记录，软屏蔽 FASTA 中的小写碱基数与统计表一致。仅检查退出码会漏掉分类失败。
+
+#### 切换入口及回退
+
+先以普通用户和受限网页身份验证新 release 的绝对路径，按上文原子发布 `current`。备份待替换的入口及依赖关系。下面示例在目标发布目录已经验收的前提下更新单个稳定入口。
 
 ```bash
-mkdir -p /opt/crispr_design/flashfry
-curl -L \
-  -o /opt/crispr_design/flashfry/FlashFry-assembly-1.15.jar \
-  https://github.com/mckennalab/FlashFry/releases/download/1.15/FlashFry-assembly-1.15.jar
-ln -sf FlashFry-assembly-1.15.jar /opt/crispr_design/flashfry/FlashFry.jar
-
-/opt/potato-bio/bin/micromamba create -y -p /opt/crispr_tools \
-  -c conda-forge -c bioconda \
-  openjdk=11 \
-  samtools=1.23.1 \
-  htslib=1.23.1
-```
-
-创建全局 wrapper。`crispor` wrapper 使用每用户独立的 Matplotlib cache，避免多个普通用户共享
-`/tmp/matplotlib-cache` 造成权限冲突：
-
-```bash
-cat >/usr/local/bin/crispor <<'EOF'
-#!/usr/bin/env bash
 set -euo pipefail
-
-ENV=/opt/crispor_py39
-CRISPOR_DIR=/opt/crispr_design/crisporWebsite
-
-if [[ -z "${MPLCONFIGDIR:-}" ]]; then
-  export MPLCONFIGDIR="/tmp/matplotlib-cache-${UID}"
-  mkdir -p "$MPLCONFIGDIR"
-  chmod 700 "$MPLCONFIGDIR" 2>/dev/null || true
-fi
-
-exec /opt/potato-bio/bin/micromamba run -p "$ENV" python "$CRISPOR_DIR/crispor.py" "$@"
-EOF
-
-cat >/usr/local/bin/crispor-add-genome <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-
-ENV=/opt/crispor_py39
-CRISPOR_DIR=/opt/crispr_design/crisporWebsite
-
-exec /opt/potato-bio/bin/micromamba run -p "$ENV" python "$CRISPOR_DIR/tools/crisporAddGenome" --baseDir "$CRISPOR_DIR/genomes" "$@"
-EOF
-
-cat >/usr/local/bin/flashfry <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-
-ENV=/opt/crispr_tools
-JAR=/opt/crispr_design/flashfry/FlashFry.jar
-
-exec /opt/potato-bio/bin/micromamba run -p "$ENV" java -jar "$JAR" "$@"
-EOF
-
-ln -sf /opt/crispr_tools/bin/samtools /usr/local/bin/samtools
-
-chown root:root /usr/local/bin/crispor /usr/local/bin/crispor-add-genome /usr/local/bin/flashfry
-chown -h root:root /usr/local/bin/samtools
-chmod 0755 /usr/local/bin/crispor /usr/local/bin/crispor-add-genome /usr/local/bin/flashfry
-chmod -R a+rX /opt/crispr_design /opt/crispor_py39 /opt/crispr_tools
+: "${BIO_ENV_NAME:?choose an audited release}"
+: "${TOOL:?choose an audited command}"
+[[ "$BIO_ENV_NAME" =~ ^[a-z0-9][a-z0-9._-]*$ && "$TOOL" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]]
+target="/opt/potato-bio/current/$BIO_ENV_NAME/bin/$TOOL"
+[[ "$(readlink -e "$target")" == /opt/potato-bio/releases/* ]]
+test -x "$target"
+test "$(stat -Lc %U "$target")" = root
+tmp=$(mktemp -d /usr/local/bin/.potato-tool.XXXXXXXX)
+ln -s "$target" "$tmp/$TOOL"
+mv -Tf "$tmp/$TOOL" "/usr/local/bin/$TOOL"
+rmdir "$tmp"
 ```
 
-验证共享安装在干净 PATH 下可用：
-
-```bash
-env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-  bash -lc 'command -v crispor crispor-add-genome flashfry samtools'
-
-env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-  crispor --help >/dev/null
-env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-  flashfry >/dev/null
-env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-  samtools --version | sed -n '1p'
-
-/opt/crispor_py39/bin/python -c "import Bio, lmdbm, matplotlib, numpy, pandas, rs3, scipy, sklearn, tabix, twobitreader, xlwt; print('CRISPOR Python deps ok')"
-sudo -u potato-interface env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-  bash -lc 'crispor --help >/dev/null && flashfry >/dev/null && samtools --version >/dev/null'
-```
-
-不要在共享部署时给普通 Hermes 用户开放 `/opt/crispr_design/crisporWebsite/genomes` 写权限。用户需要
-自定义基因组时，在自己的 home 或任务目录中建 index，并在运行时显式传同一个目录：
-
-```bash
-mkdir -p "$HOME/crispor_genomes"
-crispor-add-genome --baseDir "$HOME/crispor_genomes" fasta genome.fa \
-  --desc "genomeId|Scientific name|Common name|Version" \
-  --gff annotation.gff3
-crispor --genomeDir "$HOME/crispor_genomes" genomeId targets.fa guides.tsv -o offs.tsv -p NGG --mm 4
-```
+验证默认 PATH 和 `potato-bio-run` 入口，核对实际版本、用户权限、Slurm 客户端与共享数据可读性。确认没有遗留进程、排队作业、脚本和符号链接依赖旧目录后，将其移到 root 私有回退目录，复测所有入口。回退时先恢复旧目录及原有链接，再恢复全局入口。保留应用补丁、原权限、外部数据库和备份，待观察期结束后评估清理。
 
 ### 6. 构建和安装 Hermes Lite 运行时
 

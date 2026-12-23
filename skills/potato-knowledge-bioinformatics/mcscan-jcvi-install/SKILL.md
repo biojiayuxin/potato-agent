@@ -15,17 +15,17 @@ Use this skill when the user asks to install the Python version of MCScan from t
 
 ## Recommended environment
 
-Verify the shared installation first:
+Find a shared environment with `potato-bio-run find jcvi lastdb lastal`. Export the selected name as `BIO_ENV` and verify it first.
 
 ```bash
-potato-bio-run comparative-genomics python -c "from jcvi.compara import catalog, synteny; from jcvi.graphics import karyotype"
+potato-bio-run "$BIO_ENV" python -c "from jcvi.compara import catalog, synteny; from jcvi.graphics import karyotype"
 ```
 
-For a separate installation, choose a writable prefix:
+Only for a requested private installation, set `MCSCAN_JCVI_ENV` to a user-owned writable prefix.
 
 ```bash
-ENV="${MCSCAN_JCVI_ENV:-$HOME/.micromamba/envs/mcscan_jcvi}"
-/opt/potato-bio/bin/micromamba create -y -p "$ENV" \
+ENV="${MCSCAN_JCVI_ENV:?Set a private installation prefix}"
+micromamba create -y -p "$ENV" \
   -c conda-forge -c bioconda \
   python=3.11 \
   jcvi \
@@ -40,10 +40,10 @@ ENV="${MCSCAN_JCVI_ENV:-$HOME/.micromamba/envs/mcscan_jcvi}"
   gffread
 ```
 
-If the environment was already created without `ete4`, add it:
+If the private environment was already created without `ete4`, add it:
 
 ```bash
-/opt/potato-bio/bin/micromamba install -y -p "$ENV" -c conda-forge -c bioconda ete4
+micromamba install -y -p "$ENV" -c conda-forge -c bioconda ete4
 ```
 
 ## Why include these packages
@@ -56,11 +56,10 @@ If the environment was already created without `ete4`, add it:
 
 ## Verification
 
-Use direct environment paths for verification to avoid `micromamba run` overhead or timeouts on large environments:
+For shared tools, run the checks below inside `potato-bio-run "$BIO_ENV" bash`. Only for a private installation, prepend its bin directory.
 
 ```bash
-ENV="${MCSCAN_JCVI_ENV:-$HOME/.micromamba/envs/mcscan_jcvi}"
-export PATH="$ENV/bin:$PATH"
+if [[ -n "${MCSCAN_JCVI_ENV:-}" ]]; then export PATH="$MCSCAN_JCVI_ENV/bin:$PATH"; fi
 
 python - <<'PY'
 import jcvi, sys
@@ -111,6 +110,6 @@ python -m jcvi.compara.catalog
 python -m jcvi.compara.catalog ortholog -h
 ```
 
-2. On this Hermes environment, repeated `micromamba run -n mcscan_jcvi ...` calls may time out during verification. Prefer setting `ENV=/path/to/env` and prepending `$ENV/bin` to `PATH` for multiple checks.
+2. Keep all checks in the selected environment.
 
-3. If `jcvi.graphics.karyotype` fails with missing `ete4`, install `ete4` from conda-forge in the same environment.
+3. If `jcvi.graphics.karyotype` fails with missing `ete4`, report it for shared software. For a private installation, add it from conda-forge.

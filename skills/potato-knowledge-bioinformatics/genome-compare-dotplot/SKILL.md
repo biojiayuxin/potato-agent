@@ -21,12 +21,14 @@ metadata:
 
 ## 依赖要求
 
+用 `potato-bio-run find nucmer show-coords mummerplot gnuplot` 查找服务器共享的生物信息软件环境。核对依赖后，将选中的名称导出为 `BIO_ENV`，预检与作业沿用同一选择。
+
 - `nucmer` / `show-coords` / `mummerplot`（来自 MUMmer4）
 - `gnuplot`（mummerplot 的绘图后端）
 - `python3`（Snakemake 运行）
 - `snakemake`
 
-生产环境使用 `potato-bio-run syri-plotsr` 启动流程。
+单独核实选中环境的 PATH 能调用 Snakemake。
 
 ## 模板文件
 
@@ -108,13 +110,13 @@ mummerplot:
 
 ```bash
 cd "$WORK"
-potato-bio-run syri-plotsr snakemake -n all --cores 1 --printshellcmds
+potato-bio-run "$BIO_ENV" snakemake -n all --cores 1 --printshellcmds
 ```
 
 确认无误后运行：
 
 ```bash
-potato-bio-run syri-plotsr snakemake all --cores 20 --printshellcmds --rerun-incomplete
+potato-bio-run "$BIO_ENV" snakemake all --cores 20 --printshellcmds --rerun-incomplete
 ```
 
 大基因组建议用 Slurm 提交 Snakemake 命令；提交前先加载 `slurm-for-long-running-tasks` 技能。

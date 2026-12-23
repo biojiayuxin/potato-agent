@@ -71,12 +71,12 @@ Use `gene_id.transcript_types` if transcript features are named something other 
 
 ## Run
 
-The environment must contain Snakemake, jcvi, Python, and the selected aligner. For the default configuration, install LAST as well.
+Use `potato-bio-run find jcvi python lastdb lastal` for the default configuration. Verify the selected aligner and Snakemake, then export the shared environment name as `BIO_ENV`.
 
 ```bash
 cd "$WORK"
-snakemake -n --cores 1
-snakemake --cores 16 --printshellcmds --rerun-incomplete
+potato-bio-run "$BIO_ENV" snakemake -n --cores 1
+potato-bio-run "$BIO_ENV" snakemake --cores 16 --printshellcmds --rerun-incomplete
 ```
 
 If `env_prefix` is set in `config.yaml`, the workflow prepends `<env_prefix>/bin` to `PATH`.

@@ -12,4 +12,4 @@
 - 根据建库方案和证据决定是否使用链特异性。双端 RF 或单端 R 对应 HISAT2 的 `--rna-strandness RF` 或 `--rna-strandness R`，StringTie 配套使用 `--rf`。另一方向的 FR 或 F 使用 `--fr`。非链特异文库两端工具都不加链参数。
 - 输出经 samtools 排序、快速检查并建索引，在 `01-hisat2/{sample}_hisat.sort.bam` 和相应的 `.bai`。逐样本检查 `logs/hisat2/` 中的比对率、唯一和多重比对、双端一致性。比较样本间异常时同时核查质控、参考和文库差异。
 
-如已有流程在同一工作目录运行，不再启动第二个实例。先检查作业和 `pipeline.log`。确认无活跃任务且确有残留锁后，才在原目录使用 `potato-bio-run rnaseq snakemake --unlock`，再干跑并恢复。
+如已有流程在同一工作目录运行，不再启动第二个实例。先检查作业和 `pipeline.log`。确认无活跃任务且确有残留锁后，才在原目录使用 `potato-bio-run "$BIO_ENV" snakemake --unlock`，再干跑并恢复。

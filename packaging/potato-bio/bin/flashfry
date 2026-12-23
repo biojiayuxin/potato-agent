@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+self=$(/usr/bin/readlink -e -- "$0")
+ENV=${self%/bin/*}
+export MAMBA_ROOT_PREFIX="${MAMBA_ROOT_PREFIX:-$HOME/.micromamba}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+JAR="$ENV/share/flashfry/FlashFry.jar"
+exec /opt/potato-bio/bin/micromamba run -p "$ENV" java -jar "$JAR" "$@"

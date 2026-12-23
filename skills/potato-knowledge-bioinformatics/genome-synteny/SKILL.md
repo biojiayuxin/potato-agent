@@ -62,12 +62,14 @@ metadata:
 
 ## 运行前软件环境检查
 
+用 `potato-bio-run find jcvi diamond lastdb lastal` 查找服务器共享的生物信息软件环境。核对依赖后，将选中的名称导出为 `BIO_ENV`，预检与作业沿用同一选择。
+
 先定位系统 Snakemake，并检查共享环境中的 JCVI 和比对工具：
 
 ```bash
 command -v snakemake
-potato-bio-run comparative-genomics python -c "from jcvi.compara import catalog, synteny; from jcvi.graphics import karyotype"
-potato-bio-run comparative-genomics which diamond lastdb lastal
+potato-bio-run "$BIO_ENV" python -c "from jcvi.compara import catalog, synteny; from jcvi.graphics import karyotype"
+potato-bio-run "$BIO_ENV" which diamond lastdb lastal
 ```
 
 ## 运行前必须确认 `--cscore`
@@ -116,7 +118,7 @@ cp "$SKILL_DIR/templates/Snakefile" "$WORK/Snakefile"
 
 `config.yaml` 控制所有关键参数：
 
-- `env_prefix`：`mcscan_jcvi` 环境路径；
+- `env_prefix`：默认留空，仅在用户指定其他环境时填写路径；
 - `species.a` / `species.b`：前缀、标签、GFF3、蛋白/CDS FASTA；
 - `mcscan.dbtype`：`prot` 或 `nucl`；
 - `mcscan.align_soft`：蛋白模式默认 `diamond_blastp`；
@@ -142,8 +144,8 @@ test -s "$SKILL_DIR/templates/Snakefile"
 ```bash
 cd "$WORK"
 SNAKEMAKE_BIN="$(command -v snakemake)"
-potato-bio-run comparative-genomics "$SNAKEMAKE_BIN" -n --cores 1
-potato-bio-run comparative-genomics "$SNAKEMAKE_BIN" --cores 16 --printshellcmds --rerun-incomplete
+potato-bio-run "$BIO_ENV" "$SNAKEMAKE_BIN" -n --cores 1
+potato-bio-run "$BIO_ENV" "$SNAKEMAKE_BIN" --cores 16 --printshellcmds --rerun-incomplete
 ```
 
 大基因组任务优先提交 Slurm，加载 `slurm-for-long-running-tasks`，用其 `scripts/submit-job.sh` 提交 Snakemake 运行脚本。

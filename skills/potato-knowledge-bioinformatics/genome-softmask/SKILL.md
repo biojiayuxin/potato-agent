@@ -1,234 +1,94 @@
 ---
 name: genome-softmask
-description: Use when soft-masking a genome assembly with de novo repeat discovery and RepeatMasker. Provides a reusable Apptainer + Dfam TETools workflow for running RepeatModeler first, then RepeatMasker softmasking per genome or haplotype.
-version: 1.0.0
+description: 对基因组或各单倍型组装进行重复序列软屏蔽（softmask）。用 RepeatModeler 从头建库，或使用已有的匹配重复序列库，再用 RepeatMasker 生成软屏蔽 FASTA、GFF 和统计表。
+version: 1.2.0
 author: Potato Agent
 license: MIT
 metadata:
   hermes:
-    tags: [genome, softmask, repeatmodeler, repeatmasker, apptainer, repeats]
+    tags: [genome, softmask, repeatmodeler, repeatmasker, dfam, repeats]
     related_skills: [slurm-for-long-running-tasks]
 ---
 
-# Genome Softmask
+# 基因组软屏蔽
 
-## Overview
+适用于基因结构注释前的软屏蔽。每个组装或单倍型分别处理，默认使用自身建立的重复序列库。仅当用户指定时才跨组装共用库。蛋白重复注释、EDTA 流程和转座元件年代分析应另行处理。
 
-Use this skill to perform genome repeat softmasking before gene structure annotation. The workflow is:
+## 准备输入和资源
 
-```text
-Genome FASTA
-  -> RepeatModeler de novo repeat library
-  -> RepeatMasker softmasking with the de novo library
-  -> softmasked FASTA + repeat annotation tables/GFF
-```
+- 确认输入是可读且非空的 FASTA，检查序列名称、空序列和原有小写碱基。每个单元使用独立名称和全新的可写输出目录。文件名、单元名和输出路径各级目录建议仅使用英文字母、数字、下划线、点和连字符。
+- 大型基因组按 `slurm-for-long-running-tasks` 技能提交。资源未明确时先展示拟提交命令，确认后提交。默认逐个处理单倍型，按用户要求及可用资源决定是否并行。
+- 显式指定每任务 CPU 数。模板取 `THREADS`、Slurm 每任务配额与 12 的最小值。RepeatMasker 每个 RMBlast 搜索使用 4 核，模板自动换算 `-pa`。完整流程至少申请 4 核，若在 Slurm 中省略每任务核数，模板按 1 核处理。
 
-The default runtime uses the system `apptainer` command and a Dfam TETools SIF image. If the account or environment does not already provide `dfam-tetools.sif`, download or build it before running the workflow.
+## 确认共享工具
 
-## When to Use
-
-Use this skill when the user asks to:
-
-- softmask a genome before gene prediction or structural annotation;
-- run RepeatModeler and RepeatMasker from a Dfam TETools container;
-- process haplotype-resolved assemblies independently;
-- generate `.masked`, `.out`, `.gff`, and `.tbl` RepeatMasker outputs.
-
-Do not use this skill for:
-
-- protein-level repeat annotation only;
-- EDTA-specific workflows unless the user explicitly wants EDTA;
-- repeat landscape dating or publication-style TE curation unless requested.
-
-## Required Inputs
-
-For each genome or haplotype unit, prepare:
-
-| Item | Requirement |
-|---|---|
-| Genome FASTA | Existing, non-empty FASTA file. Prefer cleaned headers and no zero-length records. |
-| Unit name | Short safe identifier such as `unitA`, `unitB`, or `sampleA`. |
-| Output directory | Separate writable directory per unit. |
-| Dfam TETools SIF | Local SIF image containing RepeatModeler, BuildDatabase, and RepeatMasker. |
-| Apptainer | Use the system default `apptainer`; do not install a separate copy unless required. |
-
-## Container Setup
-
-First check whether the SIF exists in the current account or project environment. If it is missing, download it with Apptainer, for example:
+以实际任务用户在 Potato Bio 共享环境中按命令查找。将选定的 `BIO_ENV` 传给两步作业，记录版本和 Dfam 数据情况。
 
 ```bash
-apptainer pull dfam-tetools-latest.sif docker://dfam/tetools:latest
+set -euo pipefail
+BIO_ENV=$(potato-bio-run find --unique BuildDatabase RepeatModeler RepeatMasker famdb.py) || exit 1
+export BIO_ENV
+potato-bio-run info "$BIO_ENV" RepeatModeler RepeatMasker rmblast famdb
+potato-bio-run "$BIO_ENV" famdb.py info
 ```
 
-If Docker Hub is not reachable, transfer a verified SIF from another server or use an approved local mirror. Keep the SIF path configurable in scripts; do not hard-code a user-specific path in reusable code.
+若匹配多个版本，用 `potato-bio-run find` 列出候选并比较后再选择。确认 FamDB 可读，包含人工整理的共识序列。若工具、数据或权限缺失，先报告问题。使用自建库进行软屏蔽时无需下载额外的 HMM 分区。
 
-Some Dfam TETools SIF builds place tools under `/opt` but do not expose them in `PATH` during non-interactive `apptainer exec`. Set `PATH` explicitly before running tools:
+## 运行一个单元
+
+将以下示例放在同一个作业脚本中，在项目目录执行。设置 `GENOME_FASTA` 和 `UNIT_NAME`，传入上一步选定的 `BIO_ENV`。Hermes 加载时会填入本技能目录。若变量未展开，用 `skill_view` 返回的 `skill_dir` 设置 `SOFTMASK_DIR`。两个模板都可通过 `skill_view` 的 `file_path` 单独读取。
 
 ```bash
-TETOOLS_PATH="/opt/RepeatMasker:/opt/RepeatMasker/util:/opt/RepeatModeler:/opt/RepeatModeler/util:/opt/coseg:/opt/ucsc_tools:/opt:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/opt/rmblast/bin:/bin"
+set -euo pipefail
+SOFTMASK_DIR="${HERMES_SKILL_DIR}"
+: "${GENOME_FASTA:?set GENOME_FASTA to the assembly FASTA}"
+export GENOME_FASTA
+export UNIT_NAME="${UNIT_NAME:-unitA}"
+export DB_NAME="${DB_NAME:-repeatdatabase}"
+model_dir="01_repeatmodeler/$UNIT_NAME"
+mask_dir="02_softmask/$UNIT_NAME"
+
+library=${REPEAT_LIBRARY:-}
+if [[ -z $library ]]; then
+  OUTDIR="$model_dir" bash "$SOFTMASK_DIR/templates/run_repeatmodeler_template.sh"
+  library="$model_dir/$DB_NAME-families.fa"
+fi
+REPEAT_LIBRARY="$library" OUTDIR="$mask_dir" bash "$SOFTMASK_DIR/templates/run_repeatmasker_softmask_template.sh"
 ```
 
-Verify inside the container:
+- 从头建库时清除上个单元遗留的 `REPEAT_LIBRARY`。第一步运行 BuildDatabase、RepeatModeler 和分类程序。即使退出码为零，也要确认 `<DB_NAME>-families.fa` 有 FASTA 记录。保留 `<DB_NAME>-families.stk` 和 `<DB_NAME>-rmod.log`，需要时可用 `cmp` 对照 `RM_*/consensi.fa.classified`。
+- 已有匹配的分类库时，运行前设置 `REPEAT_LIBRARY` 即可跳过建库。核对来源和单元，避免误用其他单倍型的库。第二步使用 `-lib` 指定该库，`-xsmall` 将命中区域转成小写，`-gff` 同时输出注释。
+- 建库或分类失败时查看第一步目录的 `BuildDatabase.out`、`BuildDatabase.err`、`famdb.info`、`run.out` 和 `run.err`。检查 RepeatClassifier 报告的蛋白库和共识库记录数。分类库缺失时停止，先排查原因。
+
+## 验收和报告
+
+第二步目录中的链接指向 `masked_soft/` 下以原 FASTA 文件名开头的文件。检查四个目标均非空，并核对 `RepeatMasker.stdout` 和 `RepeatMasker.stderr`。若作业已离开队列且没有 Slurm 历史记录，用日志和实际文件判定完成情况。
+
+| 单元输出 | 原始文件后缀 | 用途 |
+|---|---|---|
+| `<unit>.softmasked.fa` | `.masked` | 下游注释 |
+| `<unit>.repeatmasker.out` | `.out` | 命中明细 |
+| `<unit>.repeatmasker.gff` | `.out.gff` | 重复区间注释 |
+| `<unit>.repeatmasker.tbl` | `.tbl` | 屏蔽比例和分类统计 |
+
+按单元报告输入、重复序列库来源、结果路径、总长度及统计表中 `bases masked` 的碱基数和百分比。按需补充 LTR、DNA 转座元件、未分类重复、简单重复与低复杂度区域。可在同一脚本中用以下命令核对输出。
 
 ```bash
-apptainer exec "$SIF" env PATH="$TETOOLS_PATH" bash -c 'command -v RepeatModeler BuildDatabase RepeatMasker; RepeatModeler -version; RepeatMasker -version 2>&1 | head'
-```
-
-## Recommended Directory Layout
-
-Keep each unit separate:
-
-```text
-workdir/
-  01_repeatmodeler/
-    unitA/
-    unitB/
-  02_softmask/
-    unitA/
-    unitB/
-```
-
-This avoids database and RepeatMasker temporary-file collisions.
-
-## Step 1: RepeatModeler
-
-Run RepeatModeler independently per genome/haplotype.
-
-Reference script:
-
-```text
-references/run_repeatmodeler_template.sh
-```
-
-Core logic:
-
-```bash
-BuildDatabase -name repeatdatabase -engine ncbi /data/genome.fa
-RepeatModeler -threads "$THREADS" -database repeatdatabase -engine ncbi
-```
-
-Expected useful outputs include:
-
-```text
-repeatdatabase-families.fa
-repeatdatabase-families.stk
-repeatdatabase-rmod.log
-RM_*/consensi.fa.classified
-```
-
-`repeatdatabase-families.fa` is normally the same classified consensus library copied from the RepeatModeler working directory at successful completion. If exact reproducibility matters, verify with `cmp` or `sha256sum` before choosing a library file.
-
-## Step 2: RepeatMasker Softmask
-
-Run RepeatMasker with the de novo library from the matching unit.
-
-Reference script:
-
-```text
-references/run_repeatmasker_softmask_template.sh
-```
-
-Core logic:
-
-```bash
-RepeatMasker \
-  -xsmall \
-  -gff \
-  -pa "$THREADS" \
-  -dir ./masked_soft/ \
-  -lib /repeatlib/repeatdatabase-families.fa \
-  /data/genome.fa
-```
-
-Notes:
-
-- `-xsmall` produces softmasking by converting masked bases to lowercase.
-- `-gff` emits GFF output in addition to `.out`, `.tbl`, and `.masked`; it does not change the softmasked FASTA.
-- Use a non-system bind mount such as `/repeatlib` for the library directory. Do **not** bind a host directory to `/lib`, because it can shadow container system libraries and break `/bin/bash`.
-
-Expected outputs:
-
-```text
-masked_soft/<genome>.masked
-masked_soft/<genome>.out
-masked_soft/<genome>.out.gff
-masked_soft/<genome>.tbl
-masked_soft/<genome>.cat.gz
-```
-
-Create stable symlinks if useful:
-
-```text
-<unit>.softmasked.fa -> masked_soft/<genome>.masked
-<unit>.repeatmasker.out -> masked_soft/<genome>.out
-<unit>.repeatmasker.gff -> masked_soft/<genome>.out.gff
-<unit>.repeatmasker.tbl -> masked_soft/<genome>.tbl
-```
-
-## Slurm Guidance
-
-For large plant genomes, use Slurm or another batch scheduler rather than running in the foreground. If Slurm is available, load and follow the `slurm-for-long-running-tasks` skill.
-
-Resource settings must come from the user or from project conventions. If resources are not specified, print a proposed submit command and ask for confirmation before submitting.
-
-Common patterns:
-
-- Run each haplotype sequentially in one job when the user wants controlled resource usage.
-- Run haplotypes as separate jobs only when the user explicitly wants parallelism and enough resources are free.
-- Keep RepeatModeler and RepeatMasker logs per unit.
-
-## Repeat Summary Extraction
-
-RepeatMasker writes the key summary in the `.tbl` file. Important lines include:
-
-```text
-total length:
-bases masked:
-Total interspersed repeats:
-Retroelements:
-LTR elements:
-DNA transposons:
-Unclassified:
-Simple repeats:
-Low complexity:
-```
-
-The total softmasked fraction is the `bases masked` percentage. It should match the lowercase-base fraction in the `.masked` FASTA.
-
-Optional validation:
-
-```bash
-python3 - <<'PY'
-from pathlib import Path
-masked = Path('genome.fa.masked')
+grep -E 'total length|bases masked' "$mask_dir/$UNIT_NAME.repeatmasker.tbl"
+python3 - "$mask_dir/$UNIT_NAME.softmasked.fa" <<'PY'
+import sys
 total = lower = 0
-for line in masked.open():
-    if line.startswith('>'):
-        continue
-    s = line.strip()
-    total += len(s)
-    lower += sum(1 for c in s if c.islower())
-print(f'lowercase_masked_bp={lower}')
-print(f'lowercase_pct={lower / total * 100:.2f}')
+with open(sys.argv[1]) as fasta:
+    for line in fasta:
+        if line.startswith(">"):
+            continue
+        seq = line.strip()
+        total += len(seq)
+        lower += sum(base.islower() for base in seq)
+if not total:
+    raise SystemExit("No bases in masked FASTA")
+print(f"total_bp={total} lowercase_bp={lower} lowercase_pct={100 * lower / total:.2f}")
 PY
 ```
 
-## Common Pitfalls
-
-1. **Container PATH missing tools** — Dfam TETools may contain RepeatModeler and RepeatMasker under `/opt`, but non-interactive exec may not load the container environment. Set `PATH` explicitly.
-2. **Binding to `/lib` breaks the container** — use `/repeatlib` or another non-system mount point for the repeat library.
-3. **Mixing haplotype outputs** — do not run multiple units in the same working directory.
-4. **Using the wrong library** — use the repeat library generated from the same unit unless the user explicitly wants a shared combined library.
-5. **Assuming historical Slurm status is available** — on clusters without Slurm accounting, inspect stdout/stderr and output files after jobs leave the active queue.
-6. **Hard-coding user paths** — scripts should accept paths through arguments or environment variables.
-
-## Verification Checklist
-
-- [ ] `apptainer` resolves to the system command.
-- [ ] Dfam TETools SIF exists or has been downloaded/transferred.
-- [ ] `RepeatModeler`, `BuildDatabase`, and `RepeatMasker` are visible inside the container.
-- [ ] Each unit has its own RepeatModeler and RepeatMasker output directory.
-- [ ] RepeatModeler produced a non-empty classified consensus library.
-- [ ] RepeatMasker produced `.masked`, `.out`, `.out.gff`, and `.tbl` files.
-- [ ] `RepeatMasker.stderr` is empty or contains only understood non-fatal messages.
-- [ ] The `.tbl` `bases masked` percentage agrees with lowercase-base validation when checked.
+检查屏蔽前后的序列条数和总长度是否一致。若小写比例与表中统计不符，检查原有小写、统计口径和百分比舍入，说明差异后再交付。

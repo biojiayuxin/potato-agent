@@ -31,15 +31,17 @@ metadata:
 
 ## 1. 检查共享环境
 
+用 `potato-bio-run find gffread` 查找服务器共享的生物信息软件环境。核对依赖后，将选中的名称导出为 `BIO_ENV`，预检与作业沿用同一选择。
+
 ```bash
-potato-bio-run comparative-core gffread --version
+potato-bio-run "$BIO_ENV" gffread --version
 ```
 
 ## 2. 导出 CDS 与蛋白序列
 
 ### 2.1 基本命令
 ```bash
-potato-bio-run comparative-core gffread "${ANNOTATION_GFF3}" \
+potato-bio-run "$BIO_ENV" gffread "${ANNOTATION_GFF3}" \
   -g "${GENOME_FASTA}" \
   --adj-stop \
   -x "${CDS_OUT}" \

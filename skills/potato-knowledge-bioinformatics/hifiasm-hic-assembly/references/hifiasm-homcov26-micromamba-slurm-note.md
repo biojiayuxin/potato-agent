@@ -4,29 +4,21 @@
 
 ## 关键经验
 
-1. **环境位置优先级**
-   - 用户明确纠正：hifiasm/seqkit/gfatools 环境不要安装到项目工作目录 `WORKDIR/envs/hifiasm`。
-   - 优先使用用户 micromamba 环境目录，例如：
-     ```bash
-     ${HIFIASM_ENV:-$HOME/.micromamba/envs/hifiasm}
-     ```
-   - 如果旧脚本写死 `ENV=/path/to/workdir/envs/hifiasm`，先改脚本和方案，再安装/验证环境；不要为了匹配旧脚本把新环境建到项目目录。
+1. **环境选择**
+   - 通过 `potato-bio-run find hifiasm seqkit gfatools` 复核当前可用的共享环境，导出已验证的 `BIO_ENV`。
 
 2. **提交前最小复核**
    ```bash
    WORKDIR=/path/to/58_assm
    cd "$WORKDIR"
    SCRIPT=scripts/run_58_hifiasm_hic_homcov26.sh
-   ENV="${HIFIASM_ENV:-$HOME/.micromamba/envs/hifiasm}"
    PREFIX=hifiasm_out/58.hifiasm.homcov26
    LOG=logs/58.hifiasm.homcov26.log
    STATS=qc/58.hifiasm.homcov26.seqkit_stats.txt
 
    bash -n "${SCRIPT}"
-   test -x "${ENV}/bin/hifiasm"
-   test -x "${ENV}/bin/seqkit"
-   "${ENV}/bin/hifiasm" --version
-   "${ENV}/bin/seqkit" version
+   potato-bio-run "$BIO_ENV" hifiasm --version
+   potato-bio-run "$BIO_ENV" seqkit version
    for f in data/58_hifi_reads.fastq.gz data/58_HiC_R1.fq.gz data/58_HiC_R2.fq.gz; do test -s "$f"; done
    if compgen -G "${PREFIX}.*" >/dev/null; then exit 1; fi
    if [ -e "${LOG}" ] || [ -e "${STATS}" ]; then exit 1; fi

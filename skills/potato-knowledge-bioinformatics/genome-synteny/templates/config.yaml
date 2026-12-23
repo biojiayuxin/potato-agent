@@ -1,6 +1,6 @@
 # Reproducible MCScan/jcvi macrosynteny config
 
-# Optional. Leave empty to use tools already on PATH, or set to a local mcscan_jcvi env.
+# Optional. Leave empty to use tools already on PATH, or set to a user-selected local environment.
 env_prefix: ""
 
 workdir: "."

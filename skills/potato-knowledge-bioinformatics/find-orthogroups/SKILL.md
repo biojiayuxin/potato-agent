@@ -63,11 +63,13 @@ Only proceed to OrthoFinder when input cleaning has zero blocking errors.
 
 ## OrthoFinder Environment
 
+Use `potato-bio-run find orthofinder diamond mcl` to discover shared bioinformatics environments on this server. Verify the dependencies and export the selected name as `BIO_ENV` for checks and jobs.
+
 ```bash
-potato-bio-run orthofinder orthofinder -v
-potato-bio-run orthofinder diamond version
-potato-bio-run orthofinder mcl --version
-potato-bio-run orthofinder python -c "import sklearn, Bio"
+potato-bio-run "$BIO_ENV" orthofinder -v
+potato-bio-run "$BIO_ENV" diamond version
+potato-bio-run "$BIO_ENV" mcl --version
+potato-bio-run "$BIO_ENV" python -c "import sklearn, Bio"
 ```
 
 ## Run Mode
@@ -75,7 +77,7 @@ potato-bio-run orthofinder python -c "import sklearn, Bio"
 Default full run:
 
 ```bash
-potato-bio-run orthofinder orthofinder -f "$WORK/01_orthofinder_input_clean" \
+potato-bio-run "$BIO_ENV" orthofinder -f "$WORK/01_orthofinder_input_clean" \
   -o "$WORK/02_orthofinder_run/orthofinder_full" \
   -t 32 -a 32
 ```
@@ -83,7 +85,7 @@ potato-bio-run orthofinder orthofinder -f "$WORK/01_orthofinder_input_clean" \
 Orthogroups-only run:
 
 ```bash
-potato-bio-run orthofinder orthofinder -f "$WORK/01_orthofinder_input_clean" \
+potato-bio-run "$BIO_ENV" orthofinder -f "$WORK/01_orthofinder_input_clean" \
   -o "$WORK/02_orthofinder_run/orthofinder_orthogroups_only" \
   -t 80 -a 80 -og
 ```
@@ -132,14 +134,14 @@ export TMPDIR="$WORK/tmp"
 {
   echo "started: $(date '+%F %T')"
   echo "host: $(hostname)"
-  potato-bio-run orthofinder orthofinder -v
+  potato-bio-run "$BIO_ENV" orthofinder -v
   echo "input_files: $(find "$INPUT" -maxdepth 1 -type f -name '*.fa' | wc -l)"
   echo "input_sequences: $(grep -h '^>' "$INPUT"/*.fa | wc -l)"
   echo "command: orthofinder -f $INPUT -o $OUT -t $THREADS -a $THREADS -og"
 } | tee "$LOG/orthofinder.preflight.log"
 
 set +e
-potato-bio-run orthofinder orthofinder -f "$INPUT" -o "$OUT" -t "$THREADS" -a "$THREADS" -og \
+potato-bio-run "$BIO_ENV" orthofinder -f "$INPUT" -o "$OUT" -t "$THREADS" -a "$THREADS" -og \
   2>&1 | tee "$LOG/orthofinder.run.log"
 status=${PIPESTATUS[0]}
 set -e

@@ -1,0 +1,6 @@
+#!/bin/bash
+set -euo pipefail
+self=$(/usr/bin/readlink -e -- "$0")
+root=${self%/bin/*}
+export PATH="$root/libexec:$PATH"
+exec "$root/share/interproscan/interproscan.sh" "$@"

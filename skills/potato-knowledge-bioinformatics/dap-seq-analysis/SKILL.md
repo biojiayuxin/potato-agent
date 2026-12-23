@@ -1,6 +1,6 @@
 ---
 name: dap-seq-analysis
-description: DAP-Seq / ChIP-like paired-end Snakemake workflow for potato or plant TF binding data. Use when the user asks to perform DAP-Seq analysis; validates required references and samples, prepares config-driven Snakemake workflow, checks the shared dapseq environment, and submits confirmed runs to Slurm.
+description: DAP-Seq / ChIP-like paired-end Snakemake workflow for potato or plant TF binding data. Use when the user asks to perform DAP-Seq analysis; validates required references and samples, prepares config-driven Snakemake workflow, discovers and verifies shared software, and submits confirmed runs to Slurm.
 version: 1.0.0
 metadata:
   hermes:
@@ -98,13 +98,15 @@ ERF1_rep2	ERF1	2	/path/ERF1_rep2_R1.fq.gz	/path/ERF1_rep2_R2.fq.gz	input	no
 
 ### 4.1 必需命令 / 软件
 
+用 `potato-bio-run find bwa samtools macs2 Rscript findMotifsGenome.pl` 查找服务器共享的生物信息软件环境。核对依赖后，将选中的名称导出为 `BIO_ENV`，预检与作业沿用同一选择。
+
 运行前检查共享环境和系统 Snakemake：
 
 ```bash
 snakemake --version
-potato-bio-run dapseq which bwa samtools macs2 Rscript findMotifsGenome.pl
-potato-bio-run dapseq python -c "import yaml"
-potato-bio-run dapseq Rscript -e "library(ChIPseeker); library(GenomicFeatures); library(txdbmaker)"
+potato-bio-run "$BIO_ENV" which bwa samtools macs2 Rscript findMotifsGenome.pl
+potato-bio-run "$BIO_ENV" python -c "import yaml"
+potato-bio-run "$BIO_ENV" Rscript -e "library(ChIPseeker); library(GenomicFeatures); library(txdbmaker)"
 ```
 
 推荐优先按本参考环境版本补齐分析依赖。Snakemake 使用系统环境中已安装的命令，不在任务环境中固定版本或重复安装：
