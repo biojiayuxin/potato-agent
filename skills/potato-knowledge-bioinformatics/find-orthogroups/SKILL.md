@@ -1,7 +1,7 @@
 ---
 name: find-orthogroups
 description: Prepare protein FASTA inputs and run OrthoFinder to infer orthogroups, including input cleaning, QC, Slurm submission, and result validation.
-version: 0.2.0
+version: 0.2.1
 author: Potato Agent
 license: MIT
 metadata:
@@ -11,6 +11,8 @@ metadata:
 ---
 
 # Find Orthogroups with OrthoFinder
+
+**Follow the methods, filters, and parameters in the templates and scripts.** Keep tool defaults for unspecified options, even when asked to work independently or choose suitable settings. Change only what the user explicitly requests or what a verified incompatibility with the software version, data type, or analysis goal requires. Record the reason, original and revised settings, and verification evidence. Do not apply additional filtering or reclassify the workflow results unless explicitly requested by the user.
 
 ## Use When
 
@@ -40,9 +42,10 @@ Filtering rules:
 
 - Prefix every protein ID with the sample ID and `__`, e.g. `PG1015__chr01_H1G000050.mRNA1`.
 - Derive the sample ID from the filename token before the first dot, e.g. `PG1015.repre.pep.fa` becomes `PG1015`.
-- Truncate translated protein sequences at the first `.` and discard the dot plus downstream sequence.
+- Truncate translated protein sequences at the first `.` and discard the dot plus downstream sequence. Preserve dots in protein IDs. An asterisk (`*`) does not trigger truncation.
 - Omit proteins that become zero length after truncation and record them in `qc/clean_empty_after_truncation.tsv`.
 - Keep ambiguous but accepted protein symbols `B Z X J U O * -`.
+- Keep short proteins and identical sequences with distinct IDs. Do not add length cutoffs, deduplicate sequences, or discard records because they contain accepted symbols.
 - Treat any other non-dot sequence character as a blocking QC error.
 - Warn on DNA-like protein records, but keep them by default.
 - Block if sample IDs are duplicated, within-file IDs are duplicated, or cleaned IDs are not globally unique.
@@ -92,8 +95,9 @@ potato-bio-run "$BIO_ENV" orthofinder -f "$WORK/01_orthofinder_input_clean" \
 
 Notes:
 
-- Use `-og` / `--only-groups` when the user wants to stop after orthogroup inference. In OrthoFinder v3.1.5 this option can be supported even when hidden from `orthofinder -h`.
-- Avoid changing `-S`, `-I`, `-M`, `-A`, or `-T` unless the user asks or there is a scientific reason.
+- Use `-og` / `--only-groups` when the user only needs orthogroups and summaries of their membership. OrthoFinder v3.1.5 supports this option even when hidden from `orthofinder -h`. Its default workflow can still use alignment and tree inference internally.
+- Leave `-S`, `-I`, `-M`, `-A`, and `-T` at the installed version's defaults unless the exception above applies. Check the actual command against the selected template before launch.
+- Match `-t` and `-a` to the approved CPU allocation. Adjusting compute resources does not authorize changing analysis settings.
 - A non-default OrthoFinder v3 `-o` path must not already exist. Create the parent directory only. If the exact output path exists and is non-empty, do not overwrite it without explicit user direction.
 
 ## Slurm Submission
@@ -191,7 +195,7 @@ Use the Slurm wrapper first:
 
 ```bash
 bash "$SLURM_SKILL_DIR/scripts/list-jobs.sh"
-bash "$SLURM_SKILL_DIR/scripts/job-status.sh" <JOBID>
+bash "$SLURM_SKILL_DIR/scripts/job-status.sh" "$JOBID"
 ```
 
 Then inspect logs and intermediates:
@@ -216,17 +220,22 @@ Results_*/Orthogroups/Orthogroups.GeneCount.tsv
 Results_*/Orthogroups/Orthogroups_UnassignedGenes.tsv
 ```
 
-After completion:
+After completion, set `OUT` to the exact `-o` path for this run and check its results.
 
 ```bash
-RESULTS=$(find "$WORK/02_orthofinder_run" -type d -name 'Results_*' -printf '%T@\t%p\n' \
+RESULTS=$(find "${OUT:?Set OUT to the current run directory}" -type d -name 'Results_*' -printf '%T@\t%p\n' \
   | sort -nr | head -n1 | cut -f2-)
+test -n "$RESULTS"
 test -s "$RESULTS/Orthogroups/Orthogroups.tsv"
 test -s "$RESULTS/Orthogroups/Orthogroups.GeneCount.tsv"
 wc -l "$RESULTS/Orthogroups/Orthogroups.tsv" \
       "$RESULTS/Orthogroups/Orthogroups.GeneCount.tsv" \
       "$RESULTS/Orthogroups/Orthogroups_UnassignedGenes.tsv"
 ```
+
+Use the final `Orthogroups.tsv` for membership, including groups confined to one sample. Take unassigned proteins from `Orthogroups_UnassignedGenes.tsv`. Keep records omitted during cleaning separate. Check that each cleaned ID occurs exactly once across the two tables and that group sizes per sample agree with `Orthogroups.GeneCount.tsv`. Investigate any discrepancy before reporting.
+
+When the user requests another format, write a separate file and preserve the native tables. Use `qc/clean_id_mapping.tsv` to restore original IDs and verify the exported memberships against this run's results.
 
 Report:
 

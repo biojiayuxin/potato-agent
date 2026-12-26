@@ -10,9 +10,18 @@ MATCH_MODE = config["nucmer"].get("match_mode", "--maxmatch")
 if MATCH_MODE not in ("", "--maxmatch", "--mum"):
     raise ValueError('match_mode must be "", "--maxmatch" or "--mum"')
 
+FILTER = config.get("delta_filter", {})
+MIN_IDENTITY = FILTER.get("min_identity", 90)
+MIN_LENGTH = FILTER.get("min_length", 1000)
+if type(MIN_IDENTITY) not in (int, float) or not 0 <= MIN_IDENTITY <= 100:
+    raise ValueError("delta_filter.min_identity must be a percentage from 0 to 100")
+if type(MIN_LENGTH) is not int or MIN_LENGTH < 0:
+    raise ValueError("delta_filter.min_length must be a non-negative integer in bp")
+
 REF_ORDER = f"results/orders/{PROJECT}.ref.order.tsv"
 QRY_ORDER = f"results/orders/{PROJECT}.qry.order.tsv"
 DELTA = f"results/nucmer/{PROJECT}.delta"
+FILTERED_DELTA = f"results/nucmer/{PROJECT}.filtered.delta"
 COORDS = f"results/qc/{PROJECT}.coords.tsv"
 PLOT_PREFIX = f"results/plots/{PROJECT}.dotplot"
 PLOT_PNG = f"{PLOT_PREFIX}.png"
@@ -23,6 +32,7 @@ rule all:
         REF_ORDER,
         QRY_ORDER,
         DELTA,
+        FILTERED_DELTA,
         COORDS,
         PLOT_PNG,
         PLOT_GP
@@ -80,9 +90,30 @@ rule nucmer_align:
         test -s {output.delta}
         '''
 
-rule show_coords_qc:
+rule delta_filter:
     input:
         delta=DELTA
+    output:
+        delta=FILTERED_DELTA
+    params:
+        min_identity=MIN_IDENTITY,
+        min_length=MIN_LENGTH
+    log:
+        "logs/delta-filter.log"
+    shell:
+        r'''
+        delta-filter -i {params.min_identity} -l {params.min_length} {input.delta:q} \
+          > {output.delta:q} 2> {log:q}
+        # A delta file with just the two header lines is nonempty but cannot be plotted.
+        if ! grep -q '^>' {output.delta:q}; then
+          echo "No alignments remain after delta-filter -i {params.min_identity} -l {params.min_length}. Check {input.delta}." | tee -a {log:q} >&2
+          exit 1
+        fi
+        '''
+
+rule show_coords_qc:
+    input:
+        delta=FILTERED_DELTA
     output:
         coords=COORDS
     log:
@@ -96,7 +127,7 @@ rule show_coords_qc:
 
 rule mummerplot:
     input:
-        delta=DELTA,
+        delta=FILTERED_DELTA,
         ref_order=REF_ORDER,
         qry_order=QRY_ORDER
     output:

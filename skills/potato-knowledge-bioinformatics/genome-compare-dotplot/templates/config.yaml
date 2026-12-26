@@ -10,13 +10,17 @@ resources:
   threads: 20
 
 nucmer:
-  # Use --maxmatch for raw dot plots that retain repeat/multicopy signals.
+  # Use all maximal exact matches as anchors, including repeated sequences.
   # Alternatives: --mum, or "" for reference-unique matches
   match_mode: "--maxmatch"
   minmatch: 100
   mincluster: 500
   maxgap: 1000
   breaklen: 500
+
+delta_filter:
+  min_identity: 90  # -i, percent
+  min_length: 1000  # -l, bp
 
 mummerplot:
   terminal: "png"
